@@ -237,14 +237,28 @@ export function createPgAdminRepository(
     ): Promise<AdminRole> {
       const { names, values } = splitExtraColumns(extraColumns, 'createRole');
       const conflictTarget = resolveConflictTarget(opts, mapping.roles.name, 'createRole');
-      const result = await pool.query(buildCreateRoleQuery(mapping, names, conflictTarget), [
-        randomUUID(),
-        name,
-        isAdmin,
-        ...values,
-      ]);
-      const row = result.rows[0] as { id: string; name: string; is_admin: boolean };
-      return { id: row.id, name: row.name, isAdmin: row.is_admin };
+      const upsert = async (db: PgQueryable): Promise<AdminRole> => {
+        const result = await db.query(buildCreateRoleQuery(mapping, names, conflictTarget), [
+          randomUUID(),
+          name,
+          isAdmin,
+          ...values,
+        ]);
+        const row = result.rows[0] as { id: string; name: string; is_admin: boolean };
+        return { id: row.id, name: row.name, isAdmin: row.is_admin };
+      };
+      // The upsert can promote an existing role, so it follows the rule updateRole does.
+      if (!isAdmin) return upsert(pool);
+      return withRoleParentsWriteLock(pool, mapping, async (db) => {
+        const role = await upsert(db);
+        const parents = await db.query(buildListRoleParentsQuery(mapping), [role.id]);
+        if (parents.rows.length > 0) {
+          throw createConfigError(
+            'createRole.isAdmin (role has parents; an admin role cannot have a parent)'
+          );
+        }
+        return role;
+      });
     },
 
     async createDepartment(

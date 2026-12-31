@@ -10,8 +10,7 @@ export interface RowPolicyIdentity {
 
 /**
  * Who is making the change. `userId` is what the `created_by`/`updated_by` audit columns record. `orgId` is
- * only needed when row-level policies are in use (they scope by organization); leave it out for work that has
- * no organization, such as access-control administration.
+ * optional; leave it out for work that has no organization, such as access-control administration.
  */
 export interface CallerIdentity {
   userId: string;
@@ -71,9 +70,9 @@ export async function setRowPolicyIdentity(
 }
 
 /**
- * Like {@link setRowPolicyIdentity}, but `orgId` is optional. Use it for writes that only need the audit
+ * Binds the caller to the current transaction; `orgId` is optional. Use it for writes that need the audit
  * columns (`created_by`/`updated_by`) filled in, e.g. an admin API that has a caller but no organization.
- * Without an `orgId`, row policies see no organization and fail closed. Must be called inside a transaction
+ * Must be called inside a transaction
  * on `db` (the settings are transaction-local), or the values are discarded at once.
  *
  * @throws {ConfigError} if `identity.userId` is missing or empty, or `identity.orgId` is given but empty.

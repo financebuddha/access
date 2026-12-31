@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /** Minimal shape of the built entry point, just enough to type-check this test without `any`. */
@@ -49,22 +50,6 @@ describe('public API surface (dist/esm/index.js)', () => {
     expect(mod.createForbiddenError('key')).toBeInstanceOf(Error);
     expect(mod.isForbiddenError(mod.createForbiddenError('key'))).toBe(true);
 
-    const moduleFieldCatalogExports = [
-      'createModuleFieldCatalog',
-      'loadModuleFieldCatalog',
-      'grantModuleColumnAccess',
-      'grantModuleRowConstraint',
-      'grantModuleScope',
-      'createModuleFieldCatalogEntry',
-      'updateModuleFieldCatalogEntry',
-      'deleteModuleFieldCatalogEntry',
-      'listModuleFieldCatalogEntries',
-      'getModuleFieldCatalogEntry',
-    ];
-    for (const name of moduleFieldCatalogExports) {
-      expect(typeof mod[name], `expected ${name} to be exported`).toBe('function');
-    }
-
     const roleInheritanceExports = [
       'addRoleParent',
       'removeRoleParent',
@@ -91,14 +76,6 @@ describe('public API surface (dist/esm/index.js)', () => {
     expect(
       (mod.isDuplicateRoleParentError as (err: unknown) => boolean)(
         (mod.createDuplicateRoleParentError as (childRoleId: string, parentRoleId: string) => Error)('c', 'p')
-      )
-    ).toBe(true);
-
-    expect(mod.createDuplicateCatalogEntryError).toBeTypeOf('function');
-    expect(mod.isDuplicateCatalogEntryError).toBeTypeOf('function');
-    expect(
-      (mod.isDuplicateCatalogEntryError as (err: unknown) => boolean)(
-        (mod.createDuplicateCatalogEntryError as (moduleKey: string, fieldKey: string) => Error)('m', 'f')
       )
     ).toBe(true);
   });
@@ -131,10 +108,6 @@ describe('public API surface (dist/esm/adapters/backends/*.js — AdminRepositor
     expect(typeof mod.createPgAdminRepository, 'expected createPgAdminRepository to be exported').toBe(
       'function'
     );
-    expect(
-      typeof mod.createPgModuleFieldCatalogRepository,
-      'expected createPgModuleFieldCatalogRepository to be exported'
-    ).toBe('function');
   });
 });
 
@@ -203,29 +176,30 @@ describe('public API surface: admin-ui-gaps exports', () => {
   });
 });
 
-describe('public API surface: user row policies', () => {
-  it('the root entry exports the generators, admin functions and userRowWhere', async () => {
+describe('public API surface: features deferred to 0.2.0', () => {
+  const deferred =
+    /RowPolic|ColumnPolic|UserRow|userRow|ModuleField|CatalogEntry|grantModule|ColumnMask|ColumnsWritable|toRowPolicy/;
+
+  it.each(['index', 'adapters/backends/pg'])('the built %s entry exports none of them', async (entry) => {
+    const { createRequire } = await import('node:module');
+    const require = createRequire(import.meta.url);
+    const esm = (await import(pathToFileURL(require.resolve(`../dist/esm/${entry}.js`)).href)) as object;
+    const cjs = require(`../dist/cjs/${entry}.cjs`) as object;
+    for (const mod of [esm, cjs]) {
+      expect(Object.keys(mod).filter((name) => deferred.test(name))).toEqual([]);
+    }
+  });
+
+  it('keeps the caller identity helpers that fill the audit columns', async () => {
     // @ts-expect-error — dist/ is excluded from the typecheck project; resolved at runtime after `npm run build`.
     const mod = (await import('../dist/esm/index.js')) as Record<string, unknown>;
     for (const name of [
-      'generateUserRowPolicyBaseSql',
-      'generateUserRowPolicyTableSql',
-      'createUserRowPolicy',
-      'updateUserRowPolicy',
-      'deleteUserRowPolicy',
-      'getUserRowPolicy',
-      'listUserRowPolicies',
-      'userRowWhere',
+      'setCallerIdentity',
+      'withCallerIdentity',
+      'withCallerTransaction',
+      'createIdentityAwarePool',
     ]) {
       expect(typeof mod[name], `expected ${name} to be exported`).toBe('function');
     }
-    // The Postgres repository is only on the pg entry point, like the other repositories.
-    expect(mod.createPgUserRowPolicyRepository).toBeUndefined();
-  });
-
-  it('the Postgres entry exports createPgUserRowPolicyRepository', async () => {
-    // @ts-expect-error — dist/ is excluded from the typecheck project; resolved at runtime after `npm run build`.
-    const mod = (await import('../dist/esm/adapters/backends/pg.js')) as Record<string, unknown>;
-    expect(typeof mod.createPgUserRowPolicyRepository).toBe('function');
   });
 });

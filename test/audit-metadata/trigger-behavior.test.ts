@@ -3,12 +3,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
 import { generateRowPolicyBaseSql } from '@/engine/row-policies/sql.js';
 import { withRowPolicyIdentity } from '@/engine/row-policies/session.js';
-import { freshTestPool, testPolicyCore } from '../helpers/test-db.js';
+import { applyModuleFieldCatalog, freshTestPool, testPolicyCore } from '../helpers/test-db.js';
 
 let pool: pg.Pool;
 
 beforeAll(async () => {
   pool = await freshTestPool();
+  await applyModuleFieldCatalog(pool);
   // row_policies is a manually-applied table (not Drizzle-managed) — apply
   // its base SQL (including the audit columns/trigger) so this suite can
   // prove the shared trigger function behaves identically on both DDL

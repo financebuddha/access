@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { generateModuleFieldCatalogBaseSql } from '@/engine/module-field-catalog/sql.js';
 import { createPgModuleFieldCatalogRepository } from '@/adapters/backends/pg-module-field-catalog.js';
-import { isDuplicateCatalogEntryError } from '@/shared/errors.js';
+import { isDuplicateCatalogEntryError } from '@/engine/module-field-catalog/errors.js';
 import { testDatabaseUrl } from '../helpers/test-db.js';
 
 /**

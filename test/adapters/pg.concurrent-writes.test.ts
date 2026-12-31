@@ -1,12 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
-import {
-  createPgAdapter,
-  createPgAdminRepository,
-  createPgColumnPolicyRepository,
-  createPgRowPolicyRepository,
-} from '@/adapters/backends/pg.js';
+import { createPgAdapter, createPgAdminRepository } from '@/adapters/backends/pg.js';
+import { createPgColumnPolicyRepository } from '@/adapters/backends/pg-column-policies.js';
+import { createPgRowPolicyRepository } from '@/adapters/backends/pg-row-policies.js';
 import { generateColumnPolicyBaseSql } from '@/engine/column-policies/sql.js';
 import { generateRowPolicyBaseSql } from '@/engine/row-policies/sql.js';
 import { freshTestPool, testPolicyCore, testSchemaMapping } from '../helpers/test-db.js';

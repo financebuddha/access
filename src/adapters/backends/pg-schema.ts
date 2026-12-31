@@ -106,21 +106,6 @@ export const roleParents = pgTable(
   ]
 );
 
-export const moduleFieldCatalog = pgTable(
-  'module_field_catalog',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    moduleKey: text('module_key')
-      .notNull()
-      .references(() => modules.key),
-    fieldKey: text('field_key').notNull(),
-    tableName: text('table_name').notNull(),
-    columnName: text('column_name').notNull(),
-    ...auditColumns,
-  },
-  (table) => [unique().on(table.moduleKey, table.fieldKey)]
-);
-
 export const assignments = pgTable(
   'assignments',
   {

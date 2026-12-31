@@ -1,5 +1,8 @@
 # Row & Column Security — Integration Guide
 
+> **Not part of 0.1.0.** The features in this guide are not exported by the released package. They are planned for
+> 0.2.0, after their isolation fixes.
+
 **This is the main entry point.** It's a single, worked-example-driven
 overview of `@zap-in/access`'s three composable Postgres security features,
 built on top of (not replacing) the core `check`/`enforce`/`scopeWhere`

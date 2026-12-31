@@ -9,13 +9,15 @@ import {
   listModuleFieldCatalogEntries,
   updateModuleFieldCatalogEntry,
 } from '@/engine/module-field-catalog/catalog-admin.js';
-import { isConfigError, isDuplicateCatalogEntryError, isInvalidReferenceError } from '@/shared/errors.js';
-import { freshTestPool } from '../helpers/test-db.js';
+import { isConfigError, isInvalidReferenceError } from '@/shared/errors.js';
+import { isDuplicateCatalogEntryError } from '@/engine/module-field-catalog/errors.js';
+import { applyModuleFieldCatalog, freshTestPool } from '../helpers/test-db.js';
 
 let pool: pg.Pool;
 
 beforeAll(async () => {
   pool = await freshTestPool();
+  await applyModuleFieldCatalog(pool);
 });
 
 afterAll(async () => {

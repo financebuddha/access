@@ -11,8 +11,7 @@ import type {
  *
  * This library does not gate, check, or assume any particular caller role
  * for this function — consistent with every other function on this admin
- * surface (`assignRole`, `setGrants`, `createRole`, `grantModuleColumnAccess`,
- * etc.; none of them restrict by role). Deciding which role(s) in your own
+ * surface (`assignRole`, `setGrants`, `createRole`, etc.; none of them restrict by role). Deciding which role(s) in your own
  * application — an "admin" role, a module-owner role, a seed/CI script, or
  * any other role you define — may call this is entirely your application's
  * responsibility.
@@ -30,8 +29,7 @@ export async function createModuleFieldCatalogEntry(
  *
  * This library does not gate, check, or assume any particular caller role
  * for this function — consistent with every other function on this admin
- * surface (`assignRole`, `setGrants`, `createRole`, `grantModuleColumnAccess`,
- * etc.; none of them restrict by role). Deciding which role(s) in your own
+ * surface (`assignRole`, `setGrants`, `createRole`, etc.; none of them restrict by role). Deciding which role(s) in your own
  * application — an "admin" role, a module-owner role, a seed/CI script, or
  * any other role you define — may call this is entirely your application's
  * responsibility.
@@ -49,8 +47,7 @@ export async function updateModuleFieldCatalogEntry(
  *
  * This library does not gate, check, or assume any particular caller role
  * for this function — consistent with every other function on this admin
- * surface (`assignRole`, `setGrants`, `createRole`, `grantModuleColumnAccess`,
- * etc.; none of them restrict by role). Deciding which role(s) in your own
+ * surface (`assignRole`, `setGrants`, `createRole`, etc.; none of them restrict by role). Deciding which role(s) in your own
  * application — an "admin" role, a module-owner role, a seed/CI script, or
  * any other role you define — may call this is entirely your application's
  * responsibility.
@@ -67,8 +64,7 @@ export async function deleteModuleFieldCatalogEntry(
  *
  * This library does not gate, check, or assume any particular caller role
  * for this function — consistent with every other function on this admin
- * surface (`assignRole`, `setGrants`, `createRole`, `grantModuleColumnAccess`,
- * etc.; none of them restrict by role). Deciding which role(s) in your own
+ * surface (`assignRole`, `setGrants`, `createRole`, etc.; none of them restrict by role). Deciding which role(s) in your own
  * application — an "admin" role, a module-owner role, a seed/CI script, or
  * any other role you define — may call this is entirely your application's
  * responsibility.
@@ -85,8 +81,7 @@ export async function listModuleFieldCatalogEntries(
  *
  * This library does not gate, check, or assume any particular caller role
  * for this function — consistent with every other function on this admin
- * surface (`assignRole`, `setGrants`, `createRole`, `grantModuleColumnAccess`,
- * etc.; none of them restrict by role). Deciding which role(s) in your own
+ * surface (`assignRole`, `setGrants`, `createRole`, etc.; none of them restrict by role). Deciding which role(s) in your own
  * application — an "admin" role, a module-owner role, a seed/CI script, or
  * any other role you define — may call this is entirely your application's
  * responsibility.

@@ -2,17 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
   createConfigError,
   createCyclicRoleInheritanceError,
-  createDuplicateCatalogEntryError,
   createDuplicateNameError,
   createDuplicateRoleParentError,
   createForbiddenError,
   isConfigError,
   isCyclicRoleInheritanceError,
-  isDuplicateCatalogEntryError,
   isDuplicateNameError,
   isDuplicateRoleParentError,
   isForbiddenError,
 } from '@/shared/errors.js';
+import {
+  createDuplicateCatalogEntryError,
+  isDuplicateCatalogEntryError,
+} from '@/engine/module-field-catalog/errors.js';
 import { noopLogger } from '@/shared/types.js';
 
 describe('createConfigError', () => {

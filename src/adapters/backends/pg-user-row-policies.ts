@@ -33,6 +33,9 @@ const IDENTIFIER_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const GUC_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Each lost race means another writer got through, so this many in a row is not expected. */
+const UPDATE_ATTEMPTS = 10;
+
 function assertIdentifier(value: unknown, field: string): string {
   if (typeof value !== 'string' || !IDENTIFIER_PATTERN.test(value)) throw createConfigError(field);
   return value;
@@ -89,7 +92,7 @@ export function createPgUserRowPolicyRepository(
   const table = `${q(schema)}.${q(policyTable)}`;
   const filterFn = `${q(schema)}.${q('zg_user_row_filter')}`;
   // `enforced`: RLS on the protected table AND the generated policy present on it.
-  const select = `SELECT p.*, EXISTS (
+  const select = `SELECT p.*, p.xmin::text AS revision, EXISTS (
       SELECT 1
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -131,15 +134,25 @@ export function createPgUserRowPolicyRepository(
       const raw: unknown = input; // untyped callers
       if (raw == null || typeof raw !== 'object') throw createConfigError('userRowPolicy');
       if (typeof input.id !== 'string' || !UUID_PATTERN.test(input.id)) return null;
-      const { rows } = await db.query<PolicyRow>(`${select} WHERE p.id = $1::uuid`, [input.id]);
-      const stored = rows[0];
-      if (!stored) return null;
-      const p = mergeUpdate(toNormalized(stored), input);
-      const kinds = await validateForWrite(p, input.id);
-      const values = writeValues(p, kinds);
-      const set = WRITE_COLUMNS.map((c, i) => `${c} = $${String(i + 2)}`).join(', ');
-      const res = await db.query(`UPDATE ${table} SET ${set} WHERE id = $1::uuid`, [input.id, ...values]);
-      return (res.rowCount ?? 0) > 0 ? getPolicy(input.id) : null;
+      // The merged policy is validated as a whole, so write it only if the row is still the one that was
+      // merged into; otherwise another writer got there first, and their change is merged in on a new attempt.
+      for (let attempt = 0; attempt < UPDATE_ATTEMPTS; attempt++) {
+        const { rows } = await db.query<PolicyRow & { revision: string }>(`${select} WHERE p.id = $1::uuid`, [
+          input.id,
+        ]);
+        const stored = rows[0];
+        if (!stored) return null;
+        const p = mergeUpdate(toNormalized(stored), input);
+        const kinds = await validateForWrite(p, input.id);
+        const values = writeValues(p, kinds);
+        const set = WRITE_COLUMNS.map((c, i) => `${c} = $${String(i + 2)}`).join(', ');
+        const res = await db.query(
+          `UPDATE ${table} SET ${set} WHERE id = $1::uuid AND xmin::text = $${String(values.length + 2)}`,
+          [input.id, ...values, stored.revision]
+        );
+        if ((res.rowCount ?? 0) > 0) return getPolicy(input.id);
+      }
+      throw createConfigError('userRowPolicy.update (the policy kept changing; try again)');
     },
 
     async deletePolicy(id: string): Promise<boolean> {

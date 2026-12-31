@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createConfigError } from '@/shared/errors.js';
 import { quoteIdent } from '@/engine/schema-mapping.js';
 import type { PgQueryable } from '@/adapters/backends/pg.js';
+import { partialSet } from '@/adapters/backends/pg-partial-update.js';
 import type {
   CreateRowPolicyInput,
   ListRowPoliciesFilter,
@@ -87,23 +88,28 @@ export function createPgRowPolicyRepository(
 
     async updatePolicy(input: UpdateRowPolicyInput): Promise<RowPolicy | null> {
       const id = assertUuidLike(input.id, 'rowPolicy.id');
-      // fetch existing to merge
-      const existing = await this.getPolicy(id);
-      if (!existing) return null;
-      const roleId =
-        input.roleId !== undefined ? assertUuidLike(input.roleId, 'rowPolicy.roleId') : existing.roleId;
-      const orgId = input.orgId !== undefined ? input.orgId : existing.orgId;
-      const departmentId = input.departmentId !== undefined ? input.departmentId : existing.departmentId;
-      const constraints =
-        input.constraints !== undefined
-          ? validateAndNormalizeConstraints(input.constraints)
-          : existing.constraints;
+      const { set, values } = partialSet([
+        [
+          'role_id',
+          input.roleId !== undefined ? assertUuidLike(input.roleId, 'rowPolicy.roleId') : undefined,
+        ],
+        ['org_id', input.orgId],
+        ['department_id', input.departmentId],
+        [
+          'constraints',
+          input.constraints !== undefined
+            ? JSON.stringify(validateAndNormalizeConstraints(input.constraints))
+            : undefined,
+          '::jsonb',
+        ],
+      ]);
+      if (!set) return this.getPolicy(id);
       const { rows } = await db.query<RowPolicyRow>(
         `UPDATE ${table}
-         SET role_id = $2, org_id = $3, department_id = $4, constraints = $5::jsonb
+         SET ${set}
          WHERE id = $1
          RETURNING id, table_name, role_id, org_id, department_id, constraints`,
-        [id, roleId, orgId ?? null, departmentId ?? null, JSON.stringify(constraints)]
+        [id, ...values]
       );
       return rows[0] ? toPolicy(rows[0]) : null;
     },

@@ -39,7 +39,7 @@ Each ships as ESM and CommonJS with type declarations. The core has no runtime d
 ### Not in this release
 
 Row-level policies, user row policies, column-level masking and the module field catalog are not part of 0.1.0. They
-are planned for 0.2.0, after their isolation fixes. If you use them from a Git install, do not upgrade yet.
+are planned for 0.2.0. If you use them from a Git install, do not upgrade yet.
 
 ### Upgrading from a Git install
 

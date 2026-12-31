@@ -2,8 +2,8 @@
 /**
  * Release script for `@zap-in/access`.
  *
- * This script never tags, never pushes `dev`, `staging` or `main`, and never
- * publishes. A release starts when `staging` is merged into `main`: that push
+ * This script never tags, never pushes `dev` or `main`, and never
+ * publishes. A release starts when `main` is fast-forwarded to `dev`: that push
  * runs `.github/workflows/publish.yml`, which waits for a second maintainer's
  * approval, publishes `main`'s code and tags it; see the "Releasing" section of
  * README.md.
@@ -94,8 +94,8 @@ function readJson(file) {
 if (args.includes('--publish')) {
   usage(
     '--publish was removed: this script no longer tags or publishes.\n' +
-      'Run "release.mjs prepare <bump>", then merge the release PR into dev, dev into staging, and staging\n' +
-      "into main. The merge into main starts Publish, which waits for the other maintainer's approval and\n" +
+      'Run "release.mjs prepare <bump>", merge the release PR into dev, then promote dev to main.\n' +
+      "The push to main starts Publish, which waits for the other maintainer's approval and\n" +
       'tags the release itself (see README.md, "Releasing").'
   );
 }
@@ -212,7 +212,7 @@ function prepare(bump) {
     `release: pushed ${branch} with package.json, package-lock.json and CHANGELOG.md at ${version}.\n` +
       `Open the pull request into dev:\n` +
       `  gh pr create --base dev --head ${branch} --title "release: v${version}"\n` +
-      'After it merges, open pull requests from dev into staging and from staging into main. The merge into\n' +
+      'After it merges, open a pull request from dev into main; and run the Promote workflow. The push to\n' +
       "main starts Publish; the other maintainer approves it, and the workflow tags the release. Don't tag by hand."
   );
 }

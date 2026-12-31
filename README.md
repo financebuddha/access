@@ -47,15 +47,24 @@ as ESM and CommonJS with type declarations.
 
 ## Branches
 
-Code flows `dev` → `staging` → `main`, always by pull request:
+Code flows `dev` → `main`, always by pull request:
 
-- **`dev`** receives work. Clone this branch to build, test or contribute, and open pull requests against it.
-- **`staging`** receives pull requests only from `dev`. It is where changes are reviewed and approved before a
-  release; nothing is published from it.
-- **`main`** (the default branch) receives pull requests only from `staging`. A merge into `main` starts a release
-  (see "Releasing").
+- **`dev`** receives work. Cut feature branches from it and open pull requests against it (choose it as the base:
+  GitHub's default branch is still `main`).
+- **`main`** is what is released. It receives pull requests only from `dev`.
 
-Promotion pull requests (`dev` → `staging`, `staging` → `main`) use merge commits.
+Pull requests are merged with **rebase merge only**; there are no squash or merge commits. A release is a
+fast-forward of `main` to `dev`: once the `dev` → `main` pull request is approved and green, a maintainer starts the
+**Promote** workflow from `main` with its number. It runs `scripts/promote.mjs`, which re-checks the approval of the exact head,
+threads, required checks and ancestry, and moves `main` with a GitHub App token. That App is the only actor allowed
+past the pull request rules; nobody can push to `main` by hand. To see what it would say without changing anything:
+
+```sh
+node scripts/promote.mjs <pr-number>
+```
+
+GitHub then marks the pull request merged. **Do not use the merge button on this pull request:** "Rebase and merge"
+rewrites the commits, and `main` can no longer be fast-forwarded.
 
 ## Wiring up a new project
 
@@ -954,7 +963,7 @@ in `vitest.config.ts`) instead of relative `../../` paths.
 
 ## Releasing
 
-A release starts when `staging` is merged into `main`, and is published only
+A release starts when `dev` is promoted to `main`, and is published only
 from `main`, after the other maintainer approves it. Nobody tags by hand, and a
 tag push publishes nothing. Only `@aniket-zap` and `@sudhanshu-zap` can approve a
 release; the one whose merge started it cannot.
@@ -970,12 +979,11 @@ npm run release:prepare -- minor   # patch | minor | major | X.Y.Z
    `CHANGELOG.md`. It creates `release/vX.Y.Z` from `origin/dev`, bumps
    `package.json` and `package-lock.json`, rolls the changelog, commits those
    three files with a sign-off, pushes only that branch, and prints the
-   `gh pr create --base dev` command. It never tags, pushes `dev`, `staging` or
-   `main`, or publishes.
-2. **Review.** Merge the release PR into `dev`, then a pull request from `dev`
-   into `staging`, where it is reviewed and approved.
-3. **Merge into `main`.** Merge a pull request from `staging` into `main`. The
-   push to `main` starts the **Publish** workflow
+   `gh pr create --base dev` command. It never tags, pushes `dev` or `main`, or
+   publishes.
+2. **Review.** Merge the release PR into `dev`, then open a pull request from `dev` into `main`, where the release is
+   reviewed and approved.
+3. **Promote.** A maintainer runs the **Promote** workflow with the pull request number. The push to `main` starts the **Publish** workflow
    (`.github/workflows/publish.yml`), using `main`'s workflow and code.
 4. **Approve.** Publish's `verify` job checks whether `main` holds an
    unpublished version (`scripts/publish-checks.mjs`). If `package.json`'s
@@ -1002,15 +1010,18 @@ Operating notes:
 - **Do not create `vX.Y.Z` tags by hand.** A tag on another commit blocks that
   release with a refusal that names it, and deleting it needs an admin, because
   the tag ruleset blocks deletion.
-- **Keep skip markers out of pull requests into `main`.** `[skip ci]` and the
-  like in the title or body would stop the merge commit from starting Publish,
-  so the `branch-source` check fails such a pull request.
+- **Keep skip markers out of releases.** `[skip ci]` and the like in the head
+  commit message would stop the fast-forward from starting Publish, so
+  `promote.mjs` refuses it. The `branch-source` check also rejects them in the
+  title or body of a pull request into `main`.
 
 `node scripts/check-release-settings.mjs` reports, read-only, whether the
 repository settings this flow relies on are in place: the tag ruleset, the
-ruleset options on `dev`, `staging` and `main`, merge-commit-only promotions,
+ruleset options on `dev` and `main`, rebase-only branches with linear history,
 required checks, `CODEOWNERS`, the `npm-publish` environment, and no npm
-credential outside it. It needs a token that can read the repository settings.
+credential outside it, a restrict-updates rule on `main` and the App's key only in the `promotion` environment.
+Pass `--promotion-app-id <id>` with the ID of the promotion App; without it, its bypass counts as a violation. It
+needs a token that can read the repository settings.
 
 ## Contributing and security
 

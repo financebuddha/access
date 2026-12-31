@@ -16,6 +16,8 @@ const SCRIPT = path.join(here, '..', '..', 'scripts', 'check-release-settings.mj
 const MAINTAINERS = ['octo-maintainer', 'second-maintainer'];
 const CI_CHECKS = ['test', 'denylist', 'install-smoke', 'example-smoke'];
 
+const APP_ID = 42;
+
 type Rule = NonNullable<Ruleset['rules']>[number];
 
 function pullRequest(allowed: string[]): Rule {
@@ -25,6 +27,7 @@ function pullRequest(allowed: string[]): Rule {
       require_last_push_approval: true,
       required_review_thread_resolution: true,
       require_code_owner_review: true,
+      dismiss_stale_reviews_on_push: true,
       allowed_merge_methods: allowed,
     },
   };
@@ -53,6 +56,16 @@ function snapshot(owners: string[] = MAINTAINERS): SettingsSnapshot {
       ok: true,
       data: [
         {
+          name: 'linear-history',
+          target: 'branch',
+          enforcement: 'active',
+          bypass_actors: [],
+          conditions: {
+            ref_name: { include: ['refs/heads/dev', 'refs/heads/main'], exclude: [] },
+          },
+          rules: [{ type: 'deletion' }, { type: 'non_fast_forward' }, { type: 'required_linear_history' }],
+        },
+        {
           name: 'release-tags',
           target: 'tag',
           enforcement: 'active',
@@ -61,24 +74,27 @@ function snapshot(owners: string[] = MAINTAINERS): SettingsSnapshot {
         },
         {
           name: 'dev-protection',
+          bypass_actors: [],
           target: 'branch',
           enforcement: 'active',
           conditions: { ref_name: { include: ['refs/heads/dev'], exclude: [] } },
-          rules: [pullRequest(['merge', 'squash']), requiredChecks(CI_CHECKS)],
+          rules: [pullRequest(['rebase']), requiredChecks(CI_CHECKS)],
         },
         {
-          name: 'staging-protection',
+          name: 'main-restrict-updates',
+          bypass_actors: [{ actor_type: 'Integration', actor_id: APP_ID }],
           target: 'branch',
           enforcement: 'active',
-          conditions: { ref_name: { include: ['refs/heads/staging'], exclude: [] } },
-          rules: [pullRequest(['merge']), requiredChecks([...CI_CHECKS, 'branch-source'])],
+          conditions: { ref_name: { include: ['refs/heads/main'], exclude: [] } },
+          rules: [{ type: 'update' }],
         },
         {
           name: 'default-protection',
+          bypass_actors: [],
           target: 'branch',
           enforcement: 'active',
           conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } },
-          rules: [pullRequest(['merge']), requiredChecks([...CI_CHECKS, 'branch-source'])],
+          rules: [pullRequest(['rebase']), requiredChecks([...CI_CHECKS, 'branch-source'])],
         },
       ],
     },
@@ -103,11 +119,13 @@ function snapshot(owners: string[] = MAINTAINERS): SettingsSnapshot {
     },
     branchPolicies: { ok: true, data: { branch_policies: [{ name: 'main', type: 'branch' }] } },
     secrets: { ok: true, data: { secrets: [{ name: 'ZG_DENYLIST' }] } },
+    organizationSecrets: { ok: true, data: { secrets: [] } },
+    promotionPolicies: { ok: true, data: { branch_policies: [{ name: 'main', type: 'branch' }] } },
   };
 }
 
 function failures(s: SettingsSnapshot): string[] {
-  return evaluateSettings(s, { maintainers: MAINTAINERS })
+  return evaluateSettings(s, { maintainers: MAINTAINERS, promotionAppId: APP_ID })
     .filter((r) => !r.ok)
     .map((r) => `${r.check} — ${r.detail}`);
 }
@@ -139,8 +157,8 @@ function prParams(s: SettingsSnapshot, name: string): Record<string, unknown> {
 
 describe('evaluateSettings', () => {
   it('passes every check on the designed settings', () => {
-    const results = evaluateSettings(snapshot(), { maintainers: MAINTAINERS });
-    expect(results).toHaveLength(8);
+    const results = evaluateSettings(snapshot(), { maintainers: MAINTAINERS, promotionAppId: APP_ID });
+    expect(results).toHaveLength(10);
     expect(results.filter((r) => !r.ok)).toEqual([]);
   });
 
@@ -167,11 +185,11 @@ describe('evaluateSettings', () => {
       /cannot approve pull requests — can_approve_pull_request_reviews is true/,
     ],
     [
-      'staging without last-push approval',
+      'main without last-push approval',
       (s) => {
-        prParams(s, 'staging-protection').require_last_push_approval = false;
+        prParams(s, 'default-protection').require_last_push_approval = false;
       },
-      /missing: staging \(require_last_push_approval\)$/,
+      /missing: main \(require_last_push_approval\)$/,
     ],
     [
       'main without code-owner review (resolved through ~DEFAULT_BRANCH)',
@@ -181,26 +199,33 @@ describe('evaluateSettings', () => {
       /missing: main \(require_code_owner_review\)$/,
     ],
     [
-      'main allowing squash merges',
+      'main allowing merge commits',
       (s) => {
-        prParams(s, 'default-protection').allowed_merge_methods = ['merge', 'squash'];
+        prParams(s, 'default-protection').allowed_merge_methods = ['merge', 'rebase'];
       },
-      /main allows \[merge, squash\], expected \[merge\]/,
+      /main allows \[merge, rebase\], expected \[rebase\]/,
     ],
     [
-      'staging with no merge-method limit, inheriting the repository settings',
+      'main with no merge-method limit, inheriting the repository settings',
       (s) => {
-        delete prParams(s, 'staging-protection').allowed_merge_methods;
+        delete prParams(s, 'default-protection').allowed_merge_methods;
       },
-      /staging allows \[merge, squash, rebase\], expected \[merge\]/,
+      /main allows \[merge, squash, rebase\], expected \[rebase\]/,
     ],
     [
-      'staging not requiring branch-source',
+      'linear history that someone can bypass',
       (s) => {
-        const rules = ruleset(s, 'staging-protection').rules ?? [];
+        ruleset(s, 'linear-history').bypass_actors = [{ actor_type: 'RepositoryRole' }];
+      },
+      /dev can lose deletion, non_fast_forward, required_linear_history/,
+    ],
+    [
+      'main not requiring branch-source',
+      (s) => {
+        const rules = ruleset(s, 'default-protection').rules ?? [];
         rules[1] = requiredChecks(CI_CHECKS);
       },
-      /not required: staging \(branch-source\)$/,
+      /not required: main \(branch-source\)$/,
     ],
     [
       'main missing a CI check',
@@ -242,11 +267,11 @@ describe('evaluateSettings', () => {
       /deployment branches are not limited/,
     ],
     [
-      'environment still on staging',
+      'environment on dev',
       (s) => {
-        s.branchPolicies = { ok: true, data: { branch_policies: [{ name: 'staging', type: 'branch' }] } };
+        s.branchPolicies = { ok: true, data: { branch_policies: [{ name: 'dev', type: 'branch' }] } };
       },
-      /policies are \[branch:staging\], expected \[branch:main\]/,
+      /policies are \[branch:dev\], expected \[branch:main\]/,
     ],
     [
       'administrators allowed to bypass (GitHub default)',
@@ -283,23 +308,119 @@ describe('evaluateSettings', () => {
     expect(found[0]).toMatch(message);
   });
 
-  it('fails the four ruleset checks when rulesets cannot be read', () => {
+  const appBypass = [{ actor_type: 'Integration', actor_id: 42 }];
+  const failingWith = (s: ReturnType<typeof variant>, promotionAppId: number | null) =>
+    evaluateSettings(s, { maintainers: MAINTAINERS, promotionAppId }).filter((r) => !r.ok);
+
+  it.each([
+    ['repository admins', 'RepositoryRole', 5],
+    ['organization admins', 'OrganizationAdmin', 1],
+  ])('rejects a bypass by %s on main', (_name, actor_type, actor_id) => {
+    const s = variant((v) => (ruleset(v, 'default-protection').bypass_actors = [{ actor_type, actor_id }]));
+    const found = failingWith(s, 42);
+    expect(found).toHaveLength(3);
+    expect(found.map((r) => r.detail).join()).toContain('more than the promotion App can bypass');
+  });
+
+  it('accepts a bypass by the configured promotion App on main', () => {
+    const s = variant((v) => (ruleset(v, 'default-protection').bypass_actors = appBypass));
+    expect(failingWith(s, 42)).toEqual([]);
+  });
+
+  it.each<[string, string, number | null]>([
+    ['no App is configured', 'default-protection', null],
+    ['it is another App', 'default-protection', 7],
+    ['the ruleset covers dev', 'dev-protection', 42],
+  ])('rejects the App bypass when %s', (_name, target, promotionAppId) => {
+    const s = variant((v) => (ruleset(v, target).bypass_actors = appBypass));
+    expect(failingWith(s, promotionAppId)).not.toEqual([]);
+  });
+
+  /** The organisation's default branch rule: it has wide exceptions and weaker options. */
+  function withOrgRule(defaultBranch: string, change?: (s: SettingsSnapshot) => void) {
+    return variant((s) => {
+      data(s.repository).default_branch = defaultBranch;
+      // The repository's own rules name their branch, as the live ones do.
+      ruleset(s, 'default-protection').conditions = { ref_name: { include: ['refs/heads/main'] } };
+      data(s.rulesets).push({
+        name: 'org-default-protection',
+        target: 'branch',
+        enforcement: 'active',
+        bypass_actors: [
+          { actor_type: 'OrganizationAdmin', actor_id: 1 },
+          { actor_type: 'RepositoryRole', actor_id: 5 },
+        ],
+        conditions: { ref_name: { include: ['~DEFAULT_BRANCH'] } },
+        rules: [{ type: 'deletion' }, { type: 'non_fast_forward' }, pullRequest(['merge', 'rebase'])],
+      });
+      change?.(s);
+    });
+  }
+
+  it.each(['main', 'dev'])(
+    'passes beside the organisation rule when the default branch is %s',
+    (defaultBranch) => {
+      expect(failures(withOrgRule(defaultBranch))).toEqual([]);
+    }
+  );
+
+  it.each(['main', 'dev'])(
+    'does not let the organisation rule stand in for a missing one (default %s)',
+    (defaultBranch) => {
+      const found = failures(
+        withOrgRule(defaultBranch, (s) => {
+          const name = defaultBranch === 'main' ? 'default-protection' : 'dev-protection';
+          const own = ruleset(s, name);
+          own.rules = (own.rules ?? []).filter((r) => r.type !== 'pull_request');
+        })
+      );
+      expect(found.join()).toContain(`missing: ${defaultBranch}`);
+      expect(found.join()).toContain(`"org-default-protection" on ${defaultBranch}`);
+    }
+  );
+
+  it('fails when nothing stops the merge button on main', () => {
+    const s = variant((v) => (ruleset(v, 'main-restrict-updates').enforcement = 'disabled'));
+    expect(failures(s).join()).toContain('no restrict-updates rule');
+  });
+
+  it.each<[string, (s: SettingsSnapshot) => void, string]>([
+    [
+      'the promotion environment allows dev',
+      (s) => data(s.promotionPolicies).branch_policies?.push({ name: 'dev', type: 'branch' }),
+      'expected [branch:main]',
+    ],
+    [
+      'the key is a repository secret',
+      (s) => data(s.secrets).secrets?.push({ name: 'PROMOTION_APP_PRIVATE_KEY' }),
+      'also a secret of the repository',
+    ],
+    [
+      'the key is an organization secret',
+      (s) => data(s.organizationSecrets).secrets?.push({ name: 'PROMOTION_APP_PRIVATE_KEY' }),
+      'also a secret of the organization',
+    ],
+  ])('fails when %s', (_name, change, message) => {
+    expect(failures(variant(change)).join()).toContain(message);
+  });
+
+  it('fails the five ruleset checks when rulesets cannot be read', () => {
     const found = failures(
       variant((s) => {
         s.rulesets = { ok: false, status: 403, message: 'Must have admin rights' };
       })
     );
-    expect(found).toHaveLength(4);
+    expect(found).toHaveLength(5);
     for (const f of found) expect(f).toContain('could not read rulesets (403');
   });
 
-  it('fails the three branch-ruleset checks when the repository cannot be read', () => {
+  it('fails the four branch-ruleset checks when the repository cannot be read', () => {
     const found = failures(
       variant((s) => {
         s.repository = { ok: false, status: 404, message: 'Not Found' };
       })
     );
-    expect(found).toHaveLength(3);
+    expect(found).toHaveLength(4);
     for (const f of found) expect(f).toContain('could not read the repository (404');
   });
 
@@ -328,7 +449,7 @@ describe('scripts/check-release-settings.mjs --snapshot', () => {
     expect(r.status).toBe(1);
     expect(r.out).toMatch(/^PASS {2}tag ruleset/m);
     expect(r.out).toMatch(/^FAIL {2}CODEOWNERS assigns/m);
-    expect(r.out).toContain('6 passed, 2 failed');
+    expect(r.out).toContain('7 passed, 3 failed');
   });
 
   it('exits 2 when an option has no value', () => {

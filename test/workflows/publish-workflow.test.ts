@@ -137,15 +137,15 @@ describe('publish.yml', () => {
     expect(environmentOf(job('release'))).toBeUndefined();
   });
 
-  it('runs no repository code in publish: one step that checks the registry and publishes the tarball', () => {
+  it('runs no repository code in publish: the promoter check, then the registry check and publish', () => {
     const steps = job('publish').steps;
     expect(steps.some((s) => s.uses?.startsWith('actions/checkout'))).toBe(false);
     const runs = steps.flatMap((s) => (s.run ? [s.run] : []));
-    expect(runs).toHaveLength(1);
-    const [script = ''] = runs;
+    expect(runs).toHaveLength(2);
+    for (const run of runs) expect(run).not.toMatch(/npm (ci|install|run)|scripts\//);
+    const [, script = ''] = runs;
     expect(script).toContain('npm view "$NAME@$VERSION" dist.integrity');
     expect(script).toContain('npm publish "$tarball" --provenance --access public');
-    expect(script).not.toMatch(/npm (ci|install|run)|scripts\//);
     expect(publishStep().env).toEqual({
       NODE_AUTH_TOKEN: '${{ secrets.NPM_TOKEN }}',
       NAME: '${{ needs.verify.outputs.name }}',
@@ -177,7 +177,11 @@ describe('publish.yml', () => {
 
   it('gives each job only the permissions it needs', () => {
     expect(job('verify').permissions).toEqual({ contents: 'read' });
-    expect(job('publish').permissions).toEqual({ 'id-token': 'write' });
+    expect(job('publish').permissions).toEqual({
+      'id-token': 'write',
+      actions: 'read',
+      'pull-requests': 'read',
+    });
     expect(job('release').permissions).toEqual({ contents: 'write' });
   });
 
@@ -387,5 +391,56 @@ describe('publish.yml publish step, run with bash against a fake npm', () => {
     expect(r.status).toBe(1);
     expect(r.out).toContain('::error::Expected one tarball from verify, found 0.');
     expect(r.calls).toEqual([]);
+  });
+});
+
+describe('publish.yml promoter check, run with bash against a fake gh', () => {
+  const script = job('publish').steps.find(
+    (s) => s.name === 'Refuse an approval by the person who ran Promote'
+  )?.run;
+  let work: string;
+
+  // Each reply is what `gh api ... --jq` would print for that endpoint.
+  const FAKE_GH = [
+    '#!/bin/sh',
+    'case "$2" in',
+    '  */pulls) echo "$FAKE_PR" ;;',
+    '  */workflows/promote.yml/runs*) echo "$FAKE_PROMOTERS" ;;',
+    '  */approvals) echo "$FAKE_APPROVERS" ;;',
+    'esac',
+  ].join('\n');
+
+  beforeEach(() => {
+    work = mkdtempSync(path.join(tmpdir(), 'zg-promoter-'));
+    writeFileSync(path.join(work, 'gh'), FAKE_GH);
+    chmodSync(path.join(work, 'gh'), 0o755);
+  });
+  afterEach(() => {
+    rmSync(work, { recursive: true, force: true });
+  });
+
+  const status = (actor: string, pr: string, promoters: string, approvers: string) =>
+    spawnSync('bash', ['-c', script ?? 'exit 99'], {
+      env: {
+        ...process.env,
+        PATH: `${work}${path.delimiter}${process.env.PATH ?? ''}`,
+        GITHUB_ACTOR: actor,
+        GITHUB_REPOSITORY: 'o/r',
+        GITHUB_SHA: 'abc',
+        GITHUB_RUN_ID: '1',
+        FAKE_PR: pr,
+        FAKE_PROMOTERS: promoters,
+        FAKE_APPROVERS: approvers,
+      },
+    }).status;
+
+  it.each<[string, string, string, string, string, number]>([
+    ['the other maintainer approved', 'app[bot]', '7', 'first', 'second', 0],
+    ['only the promoter approved', 'app[bot]', '7', 'first', 'first', 1],
+    ['nobody who ran Promote is found', 'app[bot]', '7', '', 'second', 1],
+    ['no pull request is found', 'app[bot]', '', 'first', 'second', 1],
+    ['a person pushed, so GitHub already covers self-review', 'first', '', '', '', 0],
+  ])('when %s', (_name, actor, pr, promoters, approvers, expected) => {
+    expect(status(actor, pr, promoters, approvers)).toBe(expected);
   });
 });

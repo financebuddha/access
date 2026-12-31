@@ -1,0 +1,78 @@
+name: Promote
+
+# Fast-forwards `main` to an approved `dev` pull request head (scripts/promote.mjs).
+# The GitHub App used here is the only bypass actor on main's pull request
+# ruleset; nobody can push to main by hand. The App's key lives in the
+# `promotion` environment, which allows only main, so only the
+# reviewed code on main can hold it: run this workflow from main. A push made with the
+# App token starts the push workflows (a GITHUB_TOKEN push would not, so Publish
+# would never run). With `probe`, it instead tries the App's pushes on the
+# temporary branch that scripts/test-promotion-rules.mjs sets up.
+
+# publish.yml finds the promoter by this title; keep the two in step.
+run-name: ${{ inputs.probe && format('Promote probe {0}', inputs.probe_id) || format('Promote PR {0}', inputs.pr) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of the promotion pull request
+        required: false
+        type: number
+      probe:
+        description: Test the App's pushes on the temporary test branch instead of promoting
+        required: false
+        type: boolean
+        default: false
+      probe_id:
+        description: Set by scripts/test-promotion-rules.mjs to find its own run
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    environment: promotion
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.PROMOTION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PROMOTION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+          permission-pull-requests: read
+          permission-checks: read
+          permission-statuses: read
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          token: ${{ steps.app.outputs.token }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Test pushes on the temporary branch
+        if: ${{ inputs.probe }}
+        env:
+          GIT_AUTHOR_NAME: promotion-probe
+          GIT_AUTHOR_EMAIL: promotion-probe@users.noreply.github.com
+          GIT_COMMITTER_NAME: promotion-probe
+          GIT_COMMITTER_EMAIL: promotion-probe@users.noreply.github.com
+        run: node scripts/test-promotion-rules.mjs --repo "$GITHUB_REPOSITORY" --probe
+
+      - name: Check and fast-forward
+        if: ${{ !inputs.probe }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ inputs.pr }}
+          PROMOTION_ACTOR: ${{ github.triggering_actor }}
+        run: node scripts/promote.mjs "$PR" --repo "$GITHUB_REPOSITORY" --push

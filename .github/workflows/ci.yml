@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [dev, staging, main]
+    branches: [dev, main]
   pull_request:
 
 jobs:
@@ -60,7 +60,7 @@ jobs:
   # Fails if any term from the private denylist appears in the tree or in the
   # packed tarball. The denylist comes from
   # the ZG_DENYLIST secret, which is not available to pull requests from forks,
-  # so this job runs on pushes to dev and staging and on pull requests from this repo.
+  # so this job runs on pushes to dev and on pull requests from this repo.
   # The scanner never prints a matched term, only its location.
   denylist:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository

@@ -10,14 +10,18 @@
 
 export const RELEASE_PATHS = ['/.github/', '/scripts/', '/package.json', '/package-lock.json'];
 export const ENVIRONMENT = 'npm-publish';
-/** The only branch the release runs on (`dev` -> `staging` -> `main`). */
+/** Holds the promotion App's key. */
+export const PROMOTION_ENVIRONMENT = 'promotion';
+export const PROMOTION_KEY = 'PROMOTION_APP_PRIVATE_KEY';
+/** The only branch the release runs on (`dev` -> `main`). */
 export const RELEASE_BRANCH = 'main';
-const PROTECTED_BRANCHES = ['dev', 'staging', 'main'];
-/** Branches that receive promotion pull requests, which must be merge commits. */
-const PROMOTION_BRANCHES = ['staging', 'main'];
+const PROTECTED_BRANCHES = ['dev', 'main'];
+/** Branches released by fast-forward; only the promotion App may bypass rules there. */
+const PROMOTION_BRANCHES = ['main'];
+/** Rules that keep history linear; nobody may bypass them. */
+const HISTORY_RULES = ['deletion', 'non_fast_forward', 'required_linear_history'];
 /** Status checks each promotion branch must require. */
 export const REQUIRED_CHECKS = {
-  staging: ['branch-source'],
   main: ['test', 'denylist', 'install-smoke', 'example-smoke', 'branch-source'],
 };
 
@@ -47,6 +51,37 @@ function covering(rulesets, branch, defaultBranch) {
       r.enforcement === 'active' &&
       includes(r, `refs/heads/${branch}`, defaultBranch)
   );
+}
+
+/**
+ * The rulesets whose rules really hold on `branch`: no bypass actor at all, or,
+ * on the promotion branch, only the promotion App. An unreadable bypass list
+ * does not count. GitHub enforces overlapping rulesets together, so a ruleset
+ * with a wider bypass (such as the organisation's default branch rule) is no
+ * problem in itself: it is just not relied on for anything.
+ */
+function enforced(rulesets, branch, defaultBranch, promotionAppId) {
+  const isPromotionApp = (a) =>
+    PROMOTION_BRANCHES.includes(branch) &&
+    a.actor_type === 'Integration' &&
+    promotionAppId != null &&
+    a.actor_id === promotionAppId;
+  return covering(rulesets, branch, defaultBranch).filter(
+    (r) => Array.isArray(r.bypass_actors) && r.bypass_actors.every(isPromotionApp)
+  );
+}
+
+/** Names the rulesets left out of a failed check, so the cause can be seen. */
+function ignored(rulesets, branches, defaultBranch, appId) {
+  const names = branches.flatMap((branch) => {
+    const holding = enforced(rulesets, branch, defaultBranch, appId);
+    return covering(rulesets, branch, defaultBranch)
+      .filter((r) => r.bypass_actors?.length > 0 && !holding.includes(r))
+      .map((r) => `"${r.name}" on ${branch}`);
+  });
+  return names.length === 0
+    ? ''
+    : `; not counted, as more than the promotion App can bypass: ${names.join(', ')}`;
 }
 
 function rulesOf(rulesets, type) {
@@ -87,8 +122,9 @@ function checkActionsApproval(read) {
   };
 }
 
-function checkBranchRulesets(read, repoRead) {
-  const check = 'dev, staging and main require last-push approval, thread resolution and code-owner review';
+function checkBranchRulesets(read, repoRead, appId) {
+  const check =
+    'dev and main require last-push approval, thread resolution, code-owner review and stale-review dismissal';
   if (!read.ok) return { check, ok: false, detail: unreadable('rulesets', read) };
   if (!repoRead.ok) return { check, ok: false, detail: unreadable('the repository', repoRead) };
   const defaultBranch = repoRead.data.default_branch;
@@ -96,21 +132,26 @@ function checkBranchRulesets(read, repoRead) {
     'require_last_push_approval',
     'required_review_thread_resolution',
     'require_code_owner_review',
+    'dismiss_stale_reviews_on_push',
   ];
   const missing = PROTECTED_BRANCHES.flatMap((branch) => {
-    const params = rulesOf(covering(read.data, branch, defaultBranch), 'pull_request').map(
+    const params = rulesOf(enforced(read.data, branch, defaultBranch, appId), 'pull_request').map(
       (r) => r.parameters ?? {}
     );
     const off = options.filter((o) => !params.some((p) => p[o] === true));
     return off.length === 0 ? [] : [`${branch} (${off.join(', ')})`];
   });
   return missing.length === 0
-    ? { check, ok: true, detail: 'all three branches' }
-    : { check, ok: false, detail: `missing: ${missing.join('; ')}` };
+    ? { check, ok: true, detail: 'both branches' }
+    : {
+        check,
+        ok: false,
+        detail: `missing: ${missing.join('; ')}${ignored(read.data, PROTECTED_BRANCHES, defaultBranch, appId)}`,
+      };
 }
 
-function checkMergeMethods(read, repoRead) {
-  const check = 'promotion pull requests into staging and main can only be merge commits';
+function checkMergeMethods(read, repoRead, appId) {
+  const check = 'dev and main are rebase-only, with linear history that nobody can bypass';
   if (!read.ok) return { check, ok: false, detail: unreadable('rulesets', read) };
   if (!repoRead.ok) return { check, ok: false, detail: unreadable('the repository', repoRead) };
   const repo = repoRead.data;
@@ -119,25 +160,41 @@ function checkMergeMethods(read, repoRead) {
     ...(repo.allow_squash_merge ? ['squash'] : []),
     ...(repo.allow_rebase_merge ? ['rebase'] : []),
   ];
-  const wrong = PROMOTION_BRANCHES.flatMap((branch) => {
-    // The methods a pull request can use: the repository's, narrowed by every ruleset that applies.
-    const allowed = rulesOf(covering(read.data, branch, repo.default_branch), 'pull_request')
+  const wrong = PROTECTED_BRANCHES.flatMap((branch) => {
+    const applying = covering(read.data, branch, repo.default_branch);
+    const holding = enforced(read.data, branch, repo.default_branch, appId);
+    // The methods a pull request can use: the repository's, narrowed by every ruleset that holds.
+    const allowed = rulesOf(holding, 'pull_request')
       .map((r) => r.parameters?.allowed_merge_methods)
       .filter(Array.isArray)
       .reduce((acc, methods) => acc.filter((m) => methods.includes(m)), repoAllowed);
-    return sameSet(allowed, ['merge']) ? [] : [`${branch} allows [${allowed.join(', ')}]`];
+    const unbypassable = applying.filter((r) => r.bypass_actors?.length === 0).flatMap(ruleTypes);
+    const absent = HISTORY_RULES.filter((t) => !unbypassable.includes(t));
+    return [
+      ...(sameSet(allowed, ['rebase'])
+        ? []
+        : [`${branch} allows [${allowed.join(', ')}], expected [rebase]`]),
+      ...(absent.length === 0 ? [] : [`${branch} can lose ${absent.join(', ')}`]),
+    ];
   });
   return wrong.length === 0
-    ? { check, ok: true, detail: 'staging and main allow [merge]' }
-    : { check, ok: false, detail: `${wrong.join('; ')}, expected [merge]` };
+    ? { check, ok: true, detail: 'both branches' }
+    : {
+        check,
+        ok: false,
+        detail: `${wrong.join('; ')}${ignored(read.data, PROTECTED_BRANCHES, repo.default_branch, appId)}`,
+      };
 }
 
-function checkRequiredChecks(read, repoRead) {
-  const check = 'staging and main require branch-source, and main requires the four CI checks';
+function checkRequiredChecks(read, repoRead, appId) {
+  const check = 'main requires branch-source and the four CI checks';
   if (!read.ok) return { check, ok: false, detail: unreadable('rulesets', read) };
   if (!repoRead.ok) return { check, ok: false, detail: unreadable('the repository', repoRead) };
   const missing = Object.entries(REQUIRED_CHECKS).flatMap(([branch, want]) => {
-    const have = rulesOf(covering(read.data, branch, repoRead.data.default_branch), 'required_status_checks')
+    const have = rulesOf(
+      enforced(read.data, branch, repoRead.data.default_branch, appId),
+      'required_status_checks'
+    )
       .flatMap((r) => r.parameters?.required_status_checks ?? [])
       .map((c) => c.context);
     const absent = want.filter((c) => !have.includes(c));
@@ -145,7 +202,11 @@ function checkRequiredChecks(read, repoRead) {
   });
   return missing.length === 0
     ? { check, ok: true, detail: 'all required' }
-    : { check, ok: false, detail: `not required: ${missing.join('; ')}` };
+    : {
+        check,
+        ok: false,
+        detail: `not required: ${missing.join('; ')}${ignored(read.data, Object.keys(REQUIRED_CHECKS), repoRead.data.default_branch, appId)}`,
+      };
 }
 
 /** True when a CODEOWNERS pattern covers the given release path. */
@@ -231,22 +292,61 @@ function checkSecrets(read) {
       };
 }
 
+function checkUpdateRestriction(read, repoRead, appId) {
+  const check = `only the promotion App can update ${RELEASE_BRANCH}`;
+  if (!read.ok) return { check, ok: false, detail: unreadable('rulesets', read) };
+  if (!repoRead.ok) return { check, ok: false, detail: unreadable('the repository', repoRead) };
+  // Without this rule the merge button can rewrite a promotion onto main.
+  const restricted = enforced(read.data, RELEASE_BRANCH, repoRead.data.default_branch, appId).some(
+    (r) => r.bypass_actors.length > 0 && (r.rules ?? []).some((rule) => rule.type === 'update')
+  );
+  return restricted
+    ? { check, ok: true, detail: 'restrict-updates rule' }
+    : { check, ok: false, detail: 'no restrict-updates rule that only the promotion App bypasses' };
+}
+
+function checkPromotionKey(policiesRead, secretsRead, orgSecretsRead) {
+  const check = `the promotion key is only in the ${PROMOTION_ENVIRONMENT} environment, which allows only ${RELEASE_BRANCH}`;
+  const problems = [];
+  if (!policiesRead.ok) problems.push(unreadable(`${PROMOTION_ENVIRONMENT} branch policies`, policiesRead));
+  else {
+    const names = (policiesRead.data.branch_policies ?? []).map((p) => `${p.type ?? 'branch'}:${p.name}`);
+    if (!sameSet(names, [`branch:${RELEASE_BRANCH}`]))
+      problems.push(`deployment policies are [${names.join(', ')}], expected [branch:${RELEASE_BRANCH}]`);
+  }
+  for (const [where, read] of [
+    ['repository', secretsRead],
+    ['organization', orgSecretsRead],
+  ]) {
+    if (!read.ok) problems.push(unreadable(`${where} secret names`, read));
+    else if ((read.data.secrets ?? []).some((s) => s.name === PROMOTION_KEY))
+      problems.push(`${PROMOTION_KEY} is also a secret of the ${where}`);
+  }
+  return problems.length === 0
+    ? { check, ok: true, detail: 'as designed' }
+    : { check, ok: false, detail: problems.join('; ') };
+}
+
 /**
  * One result per release-path setting.
  *
- * @param snapshot `{ repository, rulesets, workflowPermissions, codeowners, environment, branchPolicies, secrets }`
- * @param options `{ maintainers: string[] }` GitHub logins that own the release path
+ * @param snapshot `{ repository, rulesets, workflowPermissions, codeowners, environment, branchPolicies, secrets, organizationSecrets,
+ *   promotionPolicies }`
+ * @param options `{ maintainers: string[], promotionAppId?: number | null }` GitHub logins that own the release
+ *   path, and the ID of the only App allowed to bypass the promotion branch's rules
  */
 export function evaluateSettings(snapshot, options) {
-  const { maintainers } = options;
+  const { maintainers, promotionAppId = null } = options;
   return [
     checkTagRuleset(snapshot.rulesets),
     checkActionsApproval(snapshot.workflowPermissions),
-    checkBranchRulesets(snapshot.rulesets, snapshot.repository),
-    checkMergeMethods(snapshot.rulesets, snapshot.repository),
-    checkRequiredChecks(snapshot.rulesets, snapshot.repository),
+    checkBranchRulesets(snapshot.rulesets, snapshot.repository, promotionAppId),
+    checkMergeMethods(snapshot.rulesets, snapshot.repository, promotionAppId),
+    checkRequiredChecks(snapshot.rulesets, snapshot.repository, promotionAppId),
     checkCodeowners(snapshot.codeowners, maintainers),
     checkEnvironment(snapshot.environment, snapshot.branchPolicies, maintainers),
     checkSecrets(snapshot.secrets),
+    checkUpdateRestriction(snapshot.rulesets, snapshot.repository, promotionAppId),
+    checkPromotionKey(snapshot.promotionPolicies, snapshot.secrets, snapshot.organizationSecrets),
   ];
 }

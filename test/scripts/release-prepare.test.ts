@@ -101,7 +101,7 @@ describe('scripts/release.mjs prepare', () => {
     const r = run('prepare', 'patch');
     expect(r.out).toContain('pushed release/v0.1.1');
     // Points to the merge-into-main flow, not the old manual run on staging.
-    expect(r.out).toContain('from dev into staging and from staging into main');
+    expect(r.out).toContain('from dev into main');
     expect(r.out).toContain('the workflow tags the release');
     expect(r.out).not.toMatch(/tag the staging|on staging/);
     expect(r.status).toBe(0);
@@ -221,8 +221,8 @@ describe('scripts/release.mjs prepare', () => {
   it('points --publish to the merge-into-main flow', () => {
     const r = run('--publish');
     expect(r.status).toBe(2);
-    expect(r.out).toContain('dev into staging, and staging');
-    expect(r.out).toContain('The merge into main starts Publish');
+    expect(r.out).toContain('promote dev to main');
+    expect(r.out).toContain('The push to main starts Publish');
     expect(r.out).not.toMatch(/tag the staging|on staging/);
   });
 });

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
-// ci.yml runs on main too; branch-source.yml enforces dev -> staging -> main and keeps skip
+// ci.yml runs on main too; branch-source.yml enforces dev -> main and keeps skip
 // markers out of pull requests into main.
 
 interface Step {
@@ -48,7 +48,7 @@ function check(
       HEAD: head,
       HEAD_REPO: headRepo,
       REPO,
-      TITLE: text.title ?? 'Promote staging to main',
+      TITLE: text.title ?? 'Promote dev to main',
       BODY: text.body ?? '',
     },
   });
@@ -56,8 +56,8 @@ function check(
 }
 
 describe('ci.yml', () => {
-  it('runs on pushes to dev, staging and main, and on pull requests', () => {
-    expect(ci.on.push?.branches).toEqual(['dev', 'staging', 'main']);
+  it('runs on pushes to dev and main, and on pull requests', () => {
+    expect(ci.on.push?.branches).toEqual(['dev', 'main']);
     expect(Object.keys(ci.on)).toContain('pull_request');
   });
 
@@ -102,19 +102,14 @@ describe('branch-source.yml', () => {
     expect(script).not.toContain('${{');
   });
 
-  it.each([
-    ['staging', 'dev'],
-    ['main', 'staging'],
-  ])('allows %s from %s of this repository', (base, head) => {
+  it.each([['main', 'dev']])('allows %s from %s of this repository', (base, head) => {
     const r = check(base, head);
     expect(r.status).toBe(0);
     expect(r.out).toContain(`Pull request into ${base} from ${head} of ${REPO}: allowed.`);
   });
 
   it.each([
-    ['staging', 'feat/accounts-export'],
-    ['staging', 'main'],
-    ['main', 'dev'],
+    ['main', 'feat/accounts-export'],
     ['main', 'release/v0.1.1'],
   ])('refuses %s from %s', (base, head) => {
     const r = check(base, head);
@@ -122,10 +117,7 @@ describe('branch-source.yml', () => {
     expect(r.out).toContain(`::error::Pull requests into ${base} must come from`);
   });
 
-  it.each([
-    ['staging', 'dev'],
-    ['main', 'staging'],
-  ])('refuses %s from a fork branch named %s', (base, head) => {
+  it.each([['main', 'dev']])('refuses %s from a fork branch named %s', (base, head) => {
     const r = check(base, head, 'someone/example-repo');
     expect(r.status).toBe(1);
     expect(r.out).toContain(`(this one is from ${head} of someone/example-repo)`);
@@ -153,34 +145,28 @@ describe('branch-source.yml', () => {
 
   it.each(cases)('refuses a pull request into main with "%s" in its %s', (marker, field) => {
     const text = field === 'title' ? { title: `Release 0.1.1 ${marker}` } : { body: `Notes\n\n${marker}\n` };
-    const r = check('main', 'staging', REPO, text);
+    const r = check('main', 'dev', REPO, text);
     expect(r.status).toBe(1);
     expect(r.out).toContain(`::error::The pull request ${field} contains "${marker}".`);
     expect(r.out).not.toContain('allowed');
   });
 
   it('refuses skip-checks:true without a space too', () => {
-    expect(check('main', 'staging', REPO, { body: 'skip-checks:true' }).status).toBe(1);
+    expect(check('main', 'dev', REPO, { body: 'skip-checks:true' }).status).toBe(1);
   });
 
   it('names both problems for a pull request into main from the wrong branch with a marker', () => {
-    const r = check('main', 'dev', REPO, { title: 'Ship it [skip ci]' });
+    const r = check('main', 'feat/x', REPO, { title: 'Ship it [skip ci]' });
     expect(r.status).toBe(1);
-    expect(r.out).toContain('::error::Pull requests into main must come from staging');
+    expect(r.out).toContain('::error::Pull requests into main must come from dev');
     expect(r.out).toContain('::error::The pull request title contains "[skip ci]".');
   });
 
   it('allows text that only mentions skipping, without a marker', () => {
-    const r = check('main', 'staging', REPO, {
+    const r = check('main', 'dev', REPO, {
       title: 'Skip CI for docs',
       body: 'skip ci; skip-checks false',
     });
     expect(r.status).toBe(0);
-  });
-
-  it('has no marker rule for pull requests into staging', () => {
-    const r = check('staging', 'dev', REPO, { title: 'Promote [skip ci]', body: 'skip-checks: true' });
-    expect(r.status).toBe(0);
-    expect(r.out).toContain(`Pull request into staging from dev of ${REPO}: allowed.`);
   });
 });

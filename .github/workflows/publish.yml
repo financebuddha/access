@@ -3,7 +3,7 @@ name: Publish
 # Publishes `@zap-in/access` to npm.
 #
 # Runs on every push to `main`, which receives pull requests only from
-# `staging` (dev -> staging -> main). It uses this commit's workflow file and
+# `dev` (fast-forwards, see promote.yml). It uses this commit's workflow file and
 # code. A tag push starts nothing; nobody tags by hand.
 #
 # - verify: no publish credential. scripts/publish-checks.mjs decides from
@@ -13,7 +13,9 @@ name: Publish
 #   uploads the tarball it built.
 # - publish: in the `npm-publish` environment, which allows only `main` and
 #   waits for "Approve and deploy" from a maintainer other than the one whose
-#   merge started the run. It publishes the tarball from `verify` with
+#   merge started the run. When the Promote workflow made the push, GitHub sees
+#   the App as its author, so the job also refuses to publish unless someone
+#   other than whoever ran Promote approved. It publishes the tarball from `verify` with
 #   provenance, and runs no `npm ci` or repository scripts. If the registry
 #   already has this version with the same integrity (an earlier attempt
 #   published it), it succeeds without publishing; a different integrity
@@ -149,7 +151,31 @@ jobs:
     environment: npm-publish
     permissions:
       id-token: write
+      actions: read
+      pull-requests: read
     steps:
+      - name: Refuse an approval by the person who ran Promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # A push by a person is already covered by the environment's self-review rule.
+          if [[ "$GITHUB_ACTOR" != *"[bot]" ]]; then exit 0; fi
+          repo="repos/$GITHUB_REPOSITORY"
+          pr=$(gh api "$repo/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.base.ref == "main")][0].number // empty')
+          promoters=$(gh api "$repo/actions/workflows/promote.yml/runs?status=success&per_page=100" \
+            --jq ".workflow_runs[] | select(.display_title == \"Promote PR $pr\") | .triggering_actor.login")
+          if [ -z "$pr" ] || [ -z "$promoters" ]; then
+            echo "::error::Could not tell who ran Promote for this commit; not publishing."
+            exit 1
+          fi
+          approvers=$(gh api "$repo/actions/runs/$GITHUB_RUN_ID/approvals" --jq '.[] | select(.state == "approved") | .user.login')
+          for login in $approvers; do
+            if ! grep -qxF "$login" <<<"$promoters"; then exit 0; fi
+          done
+          echo "::error::Only the person who ran Promote approved this publish; the other maintainer must approve."
+          exit 1
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'

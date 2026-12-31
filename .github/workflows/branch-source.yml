@@ -1,19 +1,19 @@
 name: Branch source
 
-# Enforces the branch flow dev -> staging -> main. Rulesets cannot limit where a pull request comes from, so
-# this job fails a pull request into `staging` whose head is not `dev` of this
-# repository, and one into `main` whose head is not `staging` of this
-# repository. A fork's branch named `dev` or `staging` does not count.
+# Enforces the branch flow dev -> main. Rulesets cannot limit where a pull request comes from, so this job
+# fails a pull request into `main` whose head is not `dev` of this repository. A fork's branch named `dev`
+# does not count.
 #
 # A pull request into `main` also fails when its title or body holds a skip
 # marker ([skip ci], [ci skip], [no ci], [skip actions], [actions skip] or
-# skip-checks: true, in any letter case). The merge commit's
-# message carries the title (and, with some settings, the body), and GitHub
-# does not start push workflows for such a commit, so Publish would never run.
+# skip-checks: true, in any letter case). Promotions are fast-forwards
+# (scripts/promote.mjs), so the head commit's message is what decides whether
+# Publish starts; promote.mjs checks that. This check still keeps the markers
+# out of the pull request, in case its text is ever used as a commit message.
 #
 # It runs on `edited` too: retargeting a pull request to another base must
 # re-run the check, or an earlier green result would stand. `branch-source` is
-# a required status check on `staging` and `main`. Values reach the script
+# a required status check on `main`. Values reach the script
 # only through `env`.
 
 on:
@@ -36,8 +36,7 @@ jobs:
       - name: Check where the pull request comes from
         run: |
           case "$BASE" in
-            staging) want=dev ;;
-            main) want=staging ;;
+            main) want=dev ;;
             *)
               echo "Pull request into $BASE: no source rule."
               exit 0
@@ -54,7 +53,7 @@ jobs:
               if [ "$field" = title ]; then text=$TITLE; else text=$BODY; fi
               hit=$(printf '%s\n' "$text" | grep -oiE "$markers" | head -n 1 || true)
               if [ -n "$hit" ]; then
-                echo "::error::The pull request $field contains \"$hit\". Its merge commit would not start Publish on main; remove it."
+                echo "::error::The pull request $field contains \"$hit\". It could stop Publish from starting on main; remove it."
                 failed=1
               fi
             done

@@ -1,6 +1,6 @@
 # Release path owners.
 # Changes to CI, release scripts and the package manifest need a review from
-# one of these maintainers once the dev/staging ruleset requires code-owner
+# one of these maintainers once the branch rulesets require code-owner
 # review. scripts/check-release-settings.mjs checks these four lines.
 *                    @aniket-zap @sudhanshu-zap
 /.github/            @aniket-zap @sudhanshu-zap

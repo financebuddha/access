@@ -346,14 +346,14 @@ describe('publish.yml publish step, run with bash against a fake npm', () => {
     expect(r.status).toBe(0);
     expect(r.calls).toEqual([
       'view @zap-in/access@0.1.1 dist.integrity',
-      'publish tarball/zap-in-access-0.1.1.tgz --provenance --access public',
+      'publish ./tarball/zap-in-access-0.1.1.tgz --provenance --access public',
     ]);
   });
 
   it('publishes when the package is not on the registry at all (E404)', () => {
     const r = runPublish({ err: 'npm error code E404', status: 1 });
     expect(r.status).toBe(0);
-    expect(r.calls).toContain('publish tarball/zap-in-access-0.1.1.tgz --provenance --access public');
+    expect(r.calls).toContain('publish ./tarball/zap-in-access-0.1.1.tgz --provenance --access public');
   });
 
   it('succeeds without publishing when the registry has the same integrity', () => {

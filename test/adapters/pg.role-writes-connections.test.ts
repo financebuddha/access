@@ -192,7 +192,10 @@ describe('createRole on connections it cannot open a transaction on', () => {
 
   it('accepts a role that is already an admin, whatever its parents', async () => {
     const child = await childRole();
+    // Data written before migration 0005, which now refuses this state.
+    await pool.query('ALTER TABLE roles DISABLE TRIGGER zg_parented_admin');
     await pool.query('UPDATE roles SET is_admin = true WHERE id = $1', [child.id]);
+    await pool.query('ALTER TABLE roles ENABLE TRIGGER zg_parented_admin');
     await expect(admin().createRole(child.name, true)).resolves.toMatchObject({ isAdmin: true });
   });
 });

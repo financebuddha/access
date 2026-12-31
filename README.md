@@ -428,11 +428,9 @@ Five things an admin backoffice needs beyond `assignRole`/`setGrants`. All are
 plain functions, and everything that touches a new column is **opt-in**, so
 upgrading changes nothing until you use it.
 
-**Change every instance at once.** An adapter without the mapping does not see
-`org_id` or `active`: it applies an organization's grant in every organization,
-and its `setGrants` and `removeGrant` change every organization's row. Do not
-run mapped and unmapped adapters against one database, including during a
-rolling deploy.
+An adapter without the mapping sees only org-less grants: it does not apply,
+list, change or remove the grant of one organization. So while some instances
+are not mapped yet, those grants do not take effect on them.
 
 ```ts
 import {

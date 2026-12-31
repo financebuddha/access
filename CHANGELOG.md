@@ -25,8 +25,9 @@ Each ships as ESM and CommonJS with type declarations. The core has no runtime d
 - **Postgres adapter:** `createPgAdapter` and `createPgAdminRepository`, with an optional `schemaMapping` (including a
   `schema` name, or loaded with `loadSchemaMappingFromFile`) for existing tables. Another backend can implement
   `AccessRepository`.
-- **Migrations** `0000` to `0004` in `migrations/`; apply them in filename order. `0003_admin_ui_gaps.sql` replaces the
-  primary key of `grants` with a unique constraint that includes `org_id`.
+- **Migrations** `0000` to `0005` in `migrations/`; apply them in filename order. `0003_admin_ui_gaps.sql` replaces the
+  primary key of `grants` with a unique constraint that includes `org_id`. `0005_admin_role_guard.sql` makes the database
+  refuse an admin role with a parent role. An adapter without `grants.orgId` uses only org-less grants.
 - **Admin functions:** assign, revoke and copy role assignments; set and remove grants, optionally per organization;
   deactivate assignments, users and grants; rename roles and departments; sync users from an identity provider.
 - **Role inheritance:** a role can have several parents. Its own grant for a department and module overrides what it
@@ -45,6 +46,8 @@ are planned for 0.2.0. If you use them from a Git install, do not upgrade yet.
 
 If you installed this library from Git before it was on npm:
 
+- **An adapter without `grants.orgId` now uses only org-less grants.** A row with an `org_id` no longer applies
+  through it, including an `org_id` column of your own on a custom grants table. Map `grants.orgId` to use those rows.
 - **Errors are no longer classes:** replace `instanceof ConfigError` and similar with the `is…Error` guards.
 - **Removed:** the MongoDB and in-memory adapters, the Apollo and Express adapters, the CLI and `InvalidInputError`.
 - **`scopeWhere` now throws `ConfigError`** on a malformed declaration instead of widening the filter, including a

@@ -166,7 +166,9 @@ export interface AdminRepository {
    * @param extraColumns Additional columns to include on the insert/update (e.g. a
    *   required `org_id` for per-org-unique role names — combine with `opts.conflictTarget`).
    * @throws {ConfigError} If `isAdmin` is `true` and it would promote a role that has parents.
-   *   With a pool this cannot race with `addRoleParent`; on a single connection or a wrapper it can.
+   *   Migration `0005` holds this rule in the database too, so it also holds against a concurrent
+   *   `addRoleParent`. The exception is a `REPEATABLE READ` transaction of yours, on a single connection,
+   *   that started before the other write committed.
    *
    * On a single connection (a `Client` or `PoolClient`), do not run other queries on it while a role
    * write that uses the role-parents lock (`updateRole` to admin, `addRoleParent`) is in progress:

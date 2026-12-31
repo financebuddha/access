@@ -22,7 +22,11 @@ import {
   createInvalidReferenceError,
 } from '@/shared/errors.js';
 import type { PgQueryable } from '@/adapters/backends/pg.js';
-import { isForeignKeyViolation, isUniqueViolation } from '@/adapters/backends/pg-errors.js';
+import {
+  isForeignKeyViolation,
+  isUniqueViolation,
+  isAdminParentViolation,
+} from '@/adapters/backends/pg-errors.js';
 import { createPgAdminUpdates } from '@/adapters/backends/pg-admin-update.js';
 import {
   buildAddRoleParentQuery,
@@ -240,20 +244,22 @@ export function createPgAdminRepository(
       const conflictTarget = resolveConflictTarget(opts, mapping.roles.name, 'createRole');
       const upsert = async (db: PgQueryable): Promise<AdminRole> => {
         // The upsert can promote an existing role, so it follows the rule updateRole does.
-        const result = await db.query(buildCreateRoleQuery(mapping, names, conflictTarget, isAdmin), [
-          randomUUID(),
-          name,
-          isAdmin,
-          ...values,
-        ]);
+        const parented = 'createRole.isAdmin (role has parents; an admin role cannot have a parent)';
+        const result = await db
+          .query(buildCreateRoleQuery(mapping, names, conflictTarget, isAdmin), [
+            randomUUID(),
+            name,
+            isAdmin,
+            ...values,
+          ])
+          .catch((err: unknown) => {
+            // A parent was added while the upsert ran.
+            throw isAdminParentViolation(err) ? createConfigError(parented) : err;
+          });
         const row = result.rows[0] as { id: string; name: string; is_admin: boolean } | undefined;
         if (!row) {
           // Only a promotion is refused here; without one, something of the caller's (a trigger) skipped the row.
-          throw createConfigError(
-            isAdmin
-              ? 'createRole.isAdmin (role has parents; an admin role cannot have a parent)'
-              : 'createRole returned no row'
-          );
+          throw createConfigError(isAdmin ? parented : 'createRole returned no row');
         }
         return { id: row.id, name: row.name, isAdmin: row.is_admin };
       };
@@ -322,6 +328,10 @@ export function createPgAdminRepository(
         try {
           await db.query(buildAddRoleParentQuery(mapping), [childRoleId, parentRoleId]);
         } catch (err) {
+          // The role was made admin after the check above.
+          if (isAdminParentViolation(err)) {
+            throw createConfigError('roleParents.childRoleId');
+          }
           if (isUniqueViolation(err)) {
             throw createDuplicateRoleParentError(childRoleId, parentRoleId, err);
           }

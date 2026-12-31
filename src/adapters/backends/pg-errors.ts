@@ -34,3 +34,8 @@ export function parseForeignKeyDetail(err: unknown): { field: string; value: str
   if (!match?.[1] || !match[2]) return null;
   return { field: match[1], value: match[2] };
 }
+
+/** Migration 0005 refused to leave an admin role with a parent role. */
+export function isAdminParentViolation(err: unknown): boolean {
+  return (err as { constraint?: unknown } | null)?.constraint === 'zg_admin_role_has_no_parent';
+}

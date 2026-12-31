@@ -6,6 +6,7 @@ import type {
   SetUserAssignmentsActiveInput,
 } from '@/admin/types.js';
 import { createConfigError, createInvalidReferenceError } from '@/shared/errors.js';
+import { orgLessGrant } from '@/adapters/backends/pg-check-sql.js';
 import { isForeignKeyViolation, parseForeignKeyDetail } from '@/adapters/backends/pg-errors.js';
 import { quoteIdent, quoteQualified } from '@/engine/schema-mapping.js';
 import type { SchemaMapping } from '@/engine/schema-mapping.js';
@@ -14,14 +15,14 @@ import type { PgQueryable } from '@/adapters/backends/pg.js';
 
 /**
  * ` AND <org> IS NOT DISTINCT FROM $n` when `grants.orgId` is mapped (a null
- * `orgId` targets the org-less row), otherwise nothing. An `orgId` given
+ * `orgId` targets the org-less row); unmapped, only the org-less row. An `orgId` given
  * without the mapping is a caller error, not something to ignore.
  */
 function grantOrgCondition(mapping: SchemaMapping, orgId: string | null | undefined, param: number): string {
   const org = mapping.grants.orgId;
   if (org === undefined) {
     if (orgId !== undefined && orgId !== null) throw createConfigError('schemaMapping.grants.orgId');
-    return '';
+    return `\n  AND ${orgLessGrant(quoteIdent(mapping.grants.table))}`;
   }
   return `\n  AND ${quoteIdent(org)} IS NOT DISTINCT FROM $${String(param)}`;
 }
@@ -78,6 +79,7 @@ DO UPDATE SET ${q(g.actions)} = EXCLUDED.${q(g.actions)}
 WITH updated AS (
   UPDATE ${qt(g.table)} SET ${q(g.actions)} = $4
   WHERE ${q(g.roleId)} = $1 AND ${q(g.departmentId)} = $2 AND ${q(g.moduleId)} = $3
+    AND ${orgLessGrant(q(g.table))}
   RETURNING 1
 ), inserted AS (
 INSERT INTO ${qt(g.table)} (${q(g.roleId)}, ${q(g.departmentId)}, ${q(g.moduleId)}, ${q(g.actions)})

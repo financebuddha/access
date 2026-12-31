@@ -168,7 +168,8 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          tarballs=(tarball/*.tgz)
+          # Keep the leading ./ so that npm reads this as a file path.
+          tarballs=(./tarball/*.tgz)
           if [ "${#tarballs[@]}" -ne 1 ]; then
             echo "::error::Expected one tarball from verify, found ${#tarballs[@]}."
             exit 1

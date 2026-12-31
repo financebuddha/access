@@ -25,7 +25,7 @@ Each ships as ESM and CommonJS with type declarations. The core has no runtime d
 - **Postgres adapter:** `createPgAdapter` and `createPgAdminRepository`, with an optional `schemaMapping` (including a
   `schema` name, or loaded with `loadSchemaMappingFromFile`) for existing tables. Another backend can implement
   `AccessRepository`.
-- **Migrations** `0000` to `0003` in `migrations/`; apply them in filename order. `0003_admin_ui_gaps.sql` replaces the
+- **Migrations** `0000` to `0004` in `migrations/`; apply them in filename order. `0003_admin_ui_gaps.sql` replaces the
   primary key of `grants` with a unique constraint that includes `org_id`.
 - **Admin functions:** assign, revoke and copy role assignments; set and remove grants, optionally per organization;
   deactivate assignments, users and grants; rename roles and departments; sync users from an identity provider.
@@ -34,7 +34,7 @@ Each ships as ESM and CommonJS with type declarations. The core has no runtime d
 - **Lists:** `orderBy` and `extraColumns` on the admin `list*` methods, and `extraColumns` when creating entities.
 - **Audit columns:** `created_at`, `updated_at`, `created_by` and `updated_by` on the library's tables, with the caller
   bound by `withCallerIdentity`, `withCallerTransaction` or `setCallerIdentity`.
-- **Row-level policies** (experimental, read-only): SQL generators for Postgres RLS, with policies stored as data.
+- **Row-level policies** (experimental): SQL generators for Postgres RLS, with policies stored as data.
 - **User row policies** (experimental): per-user row-level security driven by a support table you own, filtering reads
   and, by default, writes.
 - **Column-level masking** (experimental): a masked `<table>_secured` view, and `assertColumnsWritable` to check write

@@ -31,19 +31,34 @@
   "types": "./dist/types/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/types/index.d.ts",
-      "import": "./dist/esm/index.js",
-      "require": "./dist/cjs/index.cjs"
+      "import": {
+        "types": "./dist/types/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/types/index.d.cts",
+        "default": "./dist/cjs/index.cjs"
+      }
     },
     "./adapters/backends/pg": {
-      "types": "./dist/types/adapters/backends/pg.d.ts",
-      "import": "./dist/esm/adapters/backends/pg.js",
-      "require": "./dist/cjs/adapters/backends/pg.cjs"
+      "import": {
+        "types": "./dist/types/adapters/backends/pg.d.ts",
+        "default": "./dist/esm/adapters/backends/pg.js"
+      },
+      "require": {
+        "types": "./dist/types/adapters/backends/pg.d.cts",
+        "default": "./dist/cjs/adapters/backends/pg.cjs"
+      }
     },
     "./testing": {
-      "types": "./dist/types/testing/index.d.ts",
-      "import": "./dist/esm/testing/index.js",
-      "require": "./dist/cjs/testing/index.cjs"
+      "import": {
+        "types": "./dist/types/testing/index.d.ts",
+        "default": "./dist/esm/testing/index.js"
+      },
+      "require": {
+        "types": "./dist/types/testing/index.d.cts",
+        "default": "./dist/cjs/testing/index.cjs"
+      }
     }
   },
   "files": [
@@ -75,9 +90,13 @@
     "setup:hooks": "node scripts/install-git-hooks.mjs"
   },
   "peerDependencies": {
+    "@types/pg": ">=8",
     "pg": ">=8"
   },
   "peerDependenciesMeta": {
+    "@types/pg": {
+      "optional": true
+    },
     "pg": {
       "optional": true
     }

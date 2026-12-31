@@ -40,7 +40,8 @@ export default defineConfig([
       'adapters/backends/pg': 'src/adapters/backends/pg.ts',
       'testing/index': 'src/testing/index.ts',
     },
-    format: ['esm'],
+    // Both formats: a CommonJS consumer needs `.d.cts` declarations.
+    format: ['esm', 'cjs'],
     outDir: 'dist/types',
     dts: { only: true },
     clean: false,

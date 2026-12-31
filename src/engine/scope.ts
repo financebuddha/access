@@ -13,7 +13,8 @@ import { createConfigError } from '@/shared/errors.js';
  * @returns A SQL boolean condition and the params to splice in at `paramOffset`.
  * @throws {ConfigError} `field: 'scopeWhere.decl.org'` when `decl` declares a
  *   department (or `nullDepartmentIsShared`) without an org column;
- *   `'scopeWhere.decl.org'` / `'scopeWhere.decl.department'` when a declared
+ *   `'scopeWhere.decl'` when `decl` is not an object or has a key other than
+ *   these three; `'scopeWhere.decl.org'` / `'scopeWhere.decl.department'` when a declared
  *   column name is not a plain identifier (`/^[a-zA-Z_][a-zA-Z0-9_]*$/`);
  *   `'scopeWhere.decl.nullDepartmentIsShared'` when it is set but not a boolean;
  *   `'scopeWhere.alias'` for an alias that is not a plain identifier; and
@@ -69,6 +70,8 @@ export function scopeWhere(
  */
 const IDENTIFIER_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
+const DECLARATION_KEYS = ['org', 'department', 'nullDepartmentIsShared'];
+
 function isIdentifier(value: unknown): value is string {
   return typeof value === 'string' && IDENTIFIER_PATTERN.test(value);
 }
@@ -78,6 +81,15 @@ function isIdentifier(value: unknown): value is string {
  * as well as in the type, since declarations often come from untyped config.
  */
 function assertSupportedDeclaration(decl: TableScopeDeclaration): void {
+  // A mistyped key would otherwise read as `{}`, which filters nothing.
+  const raw: unknown = decl;
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw createConfigError('scopeWhere.decl');
+  }
+  if (Object.keys(raw).some((key) => !DECLARATION_KEYS.includes(key))) {
+    throw createConfigError('scopeWhere.decl');
+  }
+
   const { org, department, nullDepartmentIsShared } = decl as {
     org?: unknown;
     department?: unknown;

@@ -63,8 +63,8 @@ Six steps end-to-end — this is the whole integration surface, there's
 nothing else to configure:
 
 1. **Install** (above).
-2. **Apply the schema** — run `migrations/0000_init.sql` against your
-   database once. If you already have tables under different names, don't
+2. **Apply the schema** — run every `.sql` file under `migrations/` against
+   your database once, in filename order. If you already have tables under different names, don't
    rename anything — pass a `schemaMapping` instead (see "Pre-existing
    tables?" below).
 3. **Construct one adapter at startup** — `createPgAdapter(pool)`. Do this
@@ -88,11 +88,13 @@ database schema or data without you explicitly running something yourself
 
 ### 1. Construct the adapter
 
-Create your own `users` table first, then run `migrations/0000_init.sql`
-against your database. It creates `orgs`, `departments`, `modules`, `roles`,
+Create your own `users` table first, then run every `.sql` file under
+`migrations/` against your database, in filename order. `0000_init.sql` creates `orgs`, `departments`, `modules`, `roles`,
 `grants`, and `assignments` (including the `assignments.user_id` foreign key
-to your `users(id)`). Apply any further files under `migrations/` in filename
-order if more are added later.
+to your `users(id)`); the later files are needed too.
+
+TypeScript projects also need `@types/pg` installed, because the type
+declarations refer to it.
 
 The SQL in `migrations/` is generated from `src/adapters/backends/pg-schema.ts` via
 [Drizzle](https://orm.drizzle.team)'s schema-as-code + `drizzle-kit generate`
@@ -360,8 +362,8 @@ throws `ConfigError` naming the path.
 In addition to app-applied `scopeWhere()`, `@zap-in/access` can generate
 Postgres RLS setup so reads are filtered by the database (default deny,
 no per-query app changes). Admin-defined policies are stored as data (no DDL
-per policy change). Current implementation is **read-only (`SELECT`)** and
-Postgres-only.
+per policy change). The policy covers **reads and writes** (`FOR ALL`), so a
+rule that shows a row also lets it be changed. Postgres-only.
 
 ```ts
 import {
@@ -735,6 +737,12 @@ immutable even against an `UPDATE` that explicitly tries to change them.
 Five things an admin backoffice needs beyond `assignRole`/`setGrants`. All are
 plain functions, and everything that touches a new column is **opt-in**, so
 upgrading changes nothing until you use it.
+
+**Change every instance at once.** An adapter without the mapping does not see
+`org_id` or `active`: it applies an organization's grant in every organization,
+and its `setGrants` and `removeGrant` change every organization's row. Do not
+run mapped and unmapped adapters against one database, including during a
+rolling deploy.
 
 ```ts
 import {

@@ -94,6 +94,8 @@ export function createPgColumnPolicyRepository(
 
     async updatePolicy(input: UpdateColumnPolicyInput): Promise<ColumnPolicy | null> {
       const id = assertUuidLike(input.id, 'columnPolicy.id');
+      // An unknown id is `null`, whatever else is wrong with the input.
+      if (!(await this.getPolicy(id))) return null;
       const { set, values } = partialSet([
         [
           'role_id',
@@ -104,10 +106,9 @@ export function createPgColumnPolicyRepository(
         ['can_read', input.canRead ?? undefined],
         ['can_write', input.canWrite ?? undefined],
       ]);
-      if (!set) return this.getPolicy(id);
       const { rows } = await db.query<ColumnPolicyRow>(
         `UPDATE ${table}
-         SET ${set}
+         SET ${set || 'id = id'}
          WHERE id = $1
          RETURNING id, table_name, column_name, role_id, org_id, department_id, can_read, can_write`,
         [id, ...values]

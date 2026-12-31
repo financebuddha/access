@@ -144,9 +144,9 @@ export function createPgAccessMutations(pool: PgQueryable, mapping: SchemaMappin
         const sql = buildSetGrantsQuery(mapping);
         const run = async () => (await pool.query<{ written?: boolean }>(sql, params)).rows[0]?.written;
         // Only the unmapped form reports `written`; see buildSetGrantsQuery.
-        if ((await run()) === false && (await run()) === false) {
-          throw createConfigError('setGrants (the grant was changing; try again)');
-        }
+        // A second `false` means something else keeps the row from being written, such as a trigger of the
+        // caller's that skips unchanged rows; that was not an error before and is not one now.
+        if ((await run()) === false) await run();
       } catch (err) {
         if (isForeignKeyViolation(err)) {
           const detail = parseForeignKeyDetail(err);

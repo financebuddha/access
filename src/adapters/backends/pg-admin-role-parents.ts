@@ -81,7 +81,9 @@ export async function fetchRoleAncestors(
  * connection (a `Client` or `PoolClient`) the work joins the transaction the
  * caller has open, under a savepoint, so that their commit or rollback still
  * decides it; that transaction must be `READ COMMITTED`. With none open, one is
- * started here.
+ * started here. Calls made through this function on one connection take turns;
+ * other queries must not run on that connection at the same time, as a failure
+ * here rolls them back too.
  */
 export async function withRoleParentsWriteLock<T>(
   pool: PgQueryable,
@@ -93,25 +95,42 @@ export async function withRoleParentsWriteLock<T>(
     return fn(db);
   };
 
-  if (isSingleConnection(pool)) {
-    if (await openSavepoint(pool)) return inSavepoint(pool, work);
-    return inTransaction(pool, work);
+  if (isPool(pool)) {
+    const client = await pool.connect();
+    try {
+      return await inTransaction(client, work);
+    } finally {
+      client.release();
+    }
   }
 
-  const maybePool = pool as Partial<Pool>;
-  if (typeof maybePool.connect !== 'function') return inTransaction(pool, work);
-  const client = await (pool as Pool).connect();
-  try {
-    return await inTransaction(client, work);
-  } finally {
-    client.release();
-  }
+  return inTurn(pool, async () => {
+    if (isSingleConnection(pool) && (await openSavepoint(pool))) return inSavepoint(pool, work);
+    return inTransaction(pool, work);
+  });
 }
 
 /** A `PoolClient` has `release`; a `Client` has `connectionParameters`. A `Pool`, or a wrapper of one, has neither. */
 function isSingleConnection(db: PgQueryable): boolean {
   const candidate = db as unknown as { release?: unknown; connectionParameters?: unknown };
   return typeof candidate.release === 'function' || candidate.connectionParameters !== undefined;
+}
+
+/** Whether `db` hands out dedicated connections. */
+export function isPool(db: PgQueryable): db is Pool {
+  return typeof (db as Partial<Pool>).connect === 'function' && !isSingleConnection(db);
+}
+
+const turns = new WeakMap<PgQueryable, Promise<unknown>>();
+
+/** Runs `fn` after every earlier one for the same connection has finished, whether or not it succeeded. */
+function inTurn<T>(db: PgQueryable, fn: () => Promise<T>): Promise<T> {
+  const result = (turns.get(db) ?? Promise.resolve()).then(fn, fn);
+  turns.set(
+    db,
+    result.catch(() => undefined)
+  );
+  return result;
 }
 
 const SAVEPOINT = 'zg_role_parents';
@@ -131,7 +150,7 @@ async function inSavepoint<T>(db: PgQueryable, work: (db: PgQueryable) => Promis
   try {
     const { rows } = await db.query<{ transaction_isolation: string }>('SHOW transaction_isolation');
     const level = rows[0]?.transaction_isolation;
-    if (level === 'repeatable read') {
+    if (level !== 'read committed' && level !== 'read uncommitted') {
       throw createConfigError('roleParents (needs a read committed transaction)');
     }
     const result = await work(db);

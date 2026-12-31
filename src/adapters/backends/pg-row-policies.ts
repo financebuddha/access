@@ -88,6 +88,8 @@ export function createPgRowPolicyRepository(
 
     async updatePolicy(input: UpdateRowPolicyInput): Promise<RowPolicy | null> {
       const id = assertUuidLike(input.id, 'rowPolicy.id');
+      // An unknown id is `null`, whatever else is wrong with the input.
+      if (!(await this.getPolicy(id))) return null;
       const { set, values } = partialSet([
         [
           'role_id',
@@ -103,10 +105,9 @@ export function createPgRowPolicyRepository(
           '::jsonb',
         ],
       ]);
-      if (!set) return this.getPolicy(id);
       const { rows } = await db.query<RowPolicyRow>(
         `UPDATE ${table}
-         SET ${set}
+         SET ${set || 'id = id'}
          WHERE id = $1
          RETURNING id, table_name, role_id, org_id, department_id, constraints`,
         [id, ...values]

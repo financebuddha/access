@@ -132,3 +132,98 @@ describe('createRole cannot turn a role with parents into an admin', () => {
     expect(await admin().createRole(plain.name, true)).toMatchObject({ id: plain.id, isAdmin: true });
   });
 });
+
+const isAdminRole = async (id: string) => (await admin().listRoles()).find((r) => r.id === id)?.isAdmin;
+
+/** A role that has a parent, so it must never become an admin. */
+async function childRole() {
+  const [child, parent] = [await newRole(), await newRole()];
+  await admin().addRoleParent({ childRoleId: child.id, parentRoleId: parent.id });
+  return child;
+}
+
+describe('createRole on connections it cannot open a transaction on', () => {
+  const queryOnly = (db: pg.Pool | pg.PoolClient) => ({ query: db.query.bind(db) }) as unknown as pg.Pool;
+
+  it("leaves the caller's transaction alone behind a query-only wrapper", async () => {
+    const name = `wrapped${String(seq++)}`;
+    await withPoolClient(async (client) => {
+      await client.query('BEGIN');
+      await createPgAdminRepository(queryOnly(client), mapping).createRole(name, true);
+      await client.query('ROLLBACK');
+    });
+    expect((await admin().listRoles()).some((r) => r.name === name)).toBe(false);
+  });
+
+  it('keeps the admin rule behind a query-only wrapper of a pool', async () => {
+    const child = await childRole();
+    const repo = createPgAdminRepository(queryOnly(pool), mapping);
+    await expect(repo.createRole(child.name, true)).rejects.toThrow(/cannot have a parent/);
+    expect(await isAdminRole(child.id)).toBe(false);
+  });
+
+  it.each([true, false])(
+    'keeps both calls apart on one client (refused call first: %s)',
+    async (refusedFirst) => {
+      const child = await childRole();
+      const name = `both${String(seq++)}`;
+      await withPoolClient(async (client) => {
+        const repo = createPgAdminRepository(client, mapping);
+        const refused = () => repo.createRole(child.name, true);
+        const valid = () => repo.createRole(name, true);
+        const calls = refusedFirst ? [refused(), valid()] : [valid(), refused()];
+        const results = await Promise.allSettled(calls);
+        expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+      });
+      expect(await isAdminRole(child.id)).toBe(false);
+      expect((await admin().listRoles()).some((r) => r.name === name)).toBe(true);
+    }
+  );
+
+  it('works in a repeatable read transaction, as before', async () => {
+    const name = `rr${String(seq++)}`;
+    await withPoolClient(async (client) => {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+      await createPgAdminRepository(client, mapping).createRole(name, true);
+      await client.query('COMMIT');
+    });
+    expect((await admin().listRoles()).some((r) => r.name === name)).toBe(true);
+  });
+
+  it('accepts a role that is already an admin, whatever its parents', async () => {
+    const child = await childRole();
+    await pool.query('UPDATE roles SET is_admin = true WHERE id = $1', [child.id]);
+    await expect(admin().createRole(child.name, true)).resolves.toMatchObject({ isAdmin: true });
+  });
+});
+
+describe('two role writes at once on one client', () => {
+  it.each([false, true])('never closes a cycle (caller transaction open: %s)', async (inTransaction) => {
+    const [a, b] = [await newRole(), await newRole()];
+    await withPoolClient(async (client) => {
+      if (inTransaction) await client.query('BEGIN');
+      const repo = createPgAdminRepository(client, mapping);
+      const results = await Promise.allSettled([
+        repo.addRoleParent({ childRoleId: a.id, parentRoleId: b.id }),
+        repo.addRoleParent({ childRoleId: b.id, parentRoleId: a.id }),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      if (inTransaction) await client.query('COMMIT');
+    });
+    expect([...(await parentsOf(a.id)), ...(await parentsOf(b.id))]).toHaveLength(1);
+  });
+
+  it('refuses a serializable transaction too', async () => {
+    const [child, parent] = [await newRole(), await newRole()];
+    await withPoolClient(async (client) => {
+      await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+      await expect(
+        createPgAdminRepository(client, mapping).addRoleParent({
+          childRoleId: child.id,
+          parentRoleId: parent.id,
+        })
+      ).rejects.toThrow(/read committed/i);
+      await client.query('ROLLBACK');
+    });
+  });
+});

@@ -64,9 +64,11 @@ RETURNING ${q(o.id)} AS id, ${q(o.name)} AS name
 export function buildCreateRoleQuery(
   mapping: SchemaMapping,
   extraColumnNames: string[] = [],
-  conflictTarget: string[] = [mapping.roles.name]
+  conflictTarget: string[] = [mapping.roles.name],
+  refuseParentedPromotion = false
 ): string {
   const r = mapping.roles;
+  const rp = mapping.roleParents;
   const q = quoteIdent;
   const qt = (table: string) => quoteQualified(mapping.schema, table);
   const columns = [r.id, r.name, r.isAdmin, ...extraColumnNames];
@@ -76,8 +78,15 @@ export function buildCreateRoleQuery(
     ...extraColumnNames.map((c) => `${q(c)} = EXCLUDED.${q(c)}`),
   ].join(', ');
   return `
-INSERT INTO ${qt(r.table)} (${columns.map(q).join(', ')}) VALUES (${placeholders.join(', ')})
-ON CONFLICT (${conflictTarget.map(q).join(', ')}) DO UPDATE SET ${updateSet}
+INSERT INTO ${qt(r.table)} AS existing (${columns.map(q).join(', ')}) VALUES (${placeholders.join(', ')})
+ON CONFLICT (${conflictTarget.map(q).join(', ')}) DO UPDATE SET ${updateSet}${
+    refuseParentedPromotion
+      ? `
+WHERE existing.${q(r.isAdmin)} OR NOT EXISTS (
+  SELECT 1 FROM ${qt(rp.table)} rp WHERE rp.${q(rp.childRoleId)} = existing.${q(r.id)}
+)`
+      : ''
+  }
 RETURNING ${q(r.id)} AS id, ${q(r.name)} AS name, ${q(r.isAdmin)} AS is_admin
 `;
 }

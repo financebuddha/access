@@ -28,6 +28,7 @@ import {
   buildAddRoleParentQuery,
   buildGetRoleQuery,
   buildListRoleParentsQuery,
+  isPool,
   buildRemoveRoleParentQuery,
   fetchRoleAncestors,
   withRoleParentsWriteLock,
@@ -238,27 +239,25 @@ export function createPgAdminRepository(
       const { names, values } = splitExtraColumns(extraColumns, 'createRole');
       const conflictTarget = resolveConflictTarget(opts, mapping.roles.name, 'createRole');
       const upsert = async (db: PgQueryable): Promise<AdminRole> => {
-        const result = await db.query(buildCreateRoleQuery(mapping, names, conflictTarget), [
+        // The upsert can promote an existing role, so it follows the rule updateRole does.
+        const result = await db.query(buildCreateRoleQuery(mapping, names, conflictTarget, isAdmin), [
           randomUUID(),
           name,
           isAdmin,
           ...values,
         ]);
-        const row = result.rows[0] as { id: string; name: string; is_admin: boolean };
-        return { id: row.id, name: row.name, isAdmin: row.is_admin };
-      };
-      // The upsert can promote an existing role, so it follows the rule updateRole does.
-      if (!isAdmin) return upsert(pool);
-      return withRoleParentsWriteLock(pool, mapping, async (db) => {
-        const role = await upsert(db);
-        const parents = await db.query(buildListRoleParentsQuery(mapping), [role.id]);
-        if (parents.rows.length > 0) {
+        const row = result.rows[0] as { id: string; name: string; is_admin: boolean } | undefined;
+        if (!row) {
           throw createConfigError(
             'createRole.isAdmin (role has parents; an admin role cannot have a parent)'
           );
         }
-        return role;
-      });
+        return { id: row.id, name: row.name, isAdmin: row.is_admin };
+      };
+      // A pool can give the check its own transaction, serialized against addRoleParent. A connection of the
+      // caller's gets the one statement only, which leaves whatever transaction it is in alone.
+      if (!isAdmin || !isPool(pool)) return upsert(pool);
+      return withRoleParentsWriteLock(pool, mapping, upsert);
     },
 
     async createDepartment(

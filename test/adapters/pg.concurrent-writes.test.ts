@@ -98,3 +98,48 @@ describe('concurrent writes do not undo one another', () => {
     }
   });
 });
+
+describe('policy updates keep their earlier behaviour', () => {
+  it('returns null for an unknown id even when the input is invalid', async () => {
+    const repo = createPgRowPolicyRepository(pool);
+    await expect(repo.updatePolicy({ id: randomUUID(), roleId: 'not-a-uuid' })).resolves.toBeNull();
+    const columns = createPgColumnPolicyRepository(pool);
+    await expect(columns.updatePolicy({ id: randomUUID(), roleId: 'not-a-uuid' })).resolves.toBeNull();
+  });
+
+  it('still writes the row for an update with no fields', async () => {
+    const repo = createPgRowPolicyRepository(pool);
+    const { id } = await repo.createPolicy({ tableName: 't', roleId: randomUUID(), constraints: {} });
+    const version = async () =>
+      (await pool.query<{ v: string }>('SELECT xmin::text AS v FROM row_policies WHERE id = $1', [id]))
+        .rows[0]?.v;
+    const before = await version();
+    await repo.updatePolicy({ id });
+    expect(await version()).not.toBe(before);
+  });
+});
+
+describe('setGrants where a trigger suppresses an unchanged row', () => {
+  it('still succeeds when repeated', async () => {
+    const mapping = testSchemaMapping();
+    if (mapping) return; // only the unmapped statement reports whether it wrote
+    const admin = createPgAdminRepository(pool);
+    const role = await admin.createRole('suppressed', false);
+    const department = await admin.createDepartment('suppressed');
+    const module = await admin.createModule('suppressed');
+    const key = { roleId: role.id, departmentId: department.id, moduleId: module.id };
+    await pool.query(
+      `CREATE FUNCTION zg_test_skip() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'`
+    );
+    await pool.query(
+      'CREATE TRIGGER aaa_skip BEFORE UPDATE ON grants FOR EACH ROW EXECUTE FUNCTION zg_test_skip()'
+    );
+    try {
+      const repo = createPgAdapter(pool);
+      await repo.setGrants({ ...key, actions: ['read'] });
+      await expect(repo.setGrants({ ...key, actions: ['read'] })).resolves.toBeUndefined();
+    } finally {
+      await pool.query('DROP TRIGGER aaa_skip ON grants; DROP FUNCTION zg_test_skip()');
+    }
+  });
+});

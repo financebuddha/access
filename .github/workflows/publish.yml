@@ -191,7 +191,7 @@ jobs:
             fi
           fi
           if [ -z "$published_integrity" ]; then
-            npm publish "$tarball" --provenance --access public
+            npm publish "$tarball" --ignore-scripts --provenance --access public
           elif [ "$published_integrity" = "$local_integrity" ]; then
             echo "$NAME@$VERSION is already published with this tarball's integrity; going on to tag and release."
           else

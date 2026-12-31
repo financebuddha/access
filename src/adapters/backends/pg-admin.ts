@@ -248,8 +248,11 @@ export function createPgAdminRepository(
         ]);
         const row = result.rows[0] as { id: string; name: string; is_admin: boolean } | undefined;
         if (!row) {
+          // Only a promotion is refused here; without one, something of the caller's (a trigger) skipped the row.
           throw createConfigError(
-            'createRole.isAdmin (role has parents; an admin role cannot have a parent)'
+            isAdmin
+              ? 'createRole.isAdmin (role has parents; an admin role cannot have a parent)'
+              : 'createRole returned no row'
           );
         }
         return { id: row.id, name: row.name, isAdmin: row.is_admin };

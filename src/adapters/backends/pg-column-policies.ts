@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createConfigError } from '@/shared/errors.js';
 import { quoteIdent } from '@/engine/schema-mapping.js';
 import type { PgQueryable } from '@/adapters/backends/pg.js';
+import { partialSet } from '@/adapters/backends/pg-partial-update.js';
 import type {
   ColumnPolicy,
   ColumnPolicyRepository,
@@ -93,20 +94,24 @@ export function createPgColumnPolicyRepository(
 
     async updatePolicy(input: UpdateColumnPolicyInput): Promise<ColumnPolicy | null> {
       const id = assertUuidLike(input.id, 'columnPolicy.id');
-      const existing = await this.getPolicy(id);
-      if (!existing) return null;
-      const roleId =
-        input.roleId !== undefined ? assertUuidLike(input.roleId, 'columnPolicy.roleId') : existing.roleId;
-      const orgId = input.orgId !== undefined ? input.orgId : existing.orgId;
-      const departmentId = input.departmentId !== undefined ? input.departmentId : existing.departmentId;
-      const canRead = input.canRead ?? existing.canRead;
-      const canWrite = input.canWrite ?? existing.canWrite;
+      // An unknown id is `null`, whatever else is wrong with the input.
+      if (!(await this.getPolicy(id))) return null;
+      const { set, values } = partialSet([
+        [
+          'role_id',
+          input.roleId !== undefined ? assertUuidLike(input.roleId, 'columnPolicy.roleId') : undefined,
+        ],
+        ['org_id', input.orgId],
+        ['department_id', input.departmentId],
+        ['can_read', input.canRead ?? undefined],
+        ['can_write', input.canWrite ?? undefined],
+      ]);
       const { rows } = await db.query<ColumnPolicyRow>(
         `UPDATE ${table}
-         SET role_id = $2, org_id = $3, department_id = $4, can_read = $5, can_write = $6
+         SET ${set || 'id = id'}
          WHERE id = $1
          RETURNING id, table_name, column_name, role_id, org_id, department_id, can_read, can_write`,
-        [id, roleId, orgId ?? null, departmentId ?? null, canRead, canWrite]
+        [id, ...values]
       );
       return rows[0] ? toPolicy(rows[0]) : null;
     },

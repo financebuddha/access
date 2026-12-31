@@ -193,8 +193,7 @@ export async function syncUsers(admin: AdminRepository, users: ExternalUser[]): 
  *
  * This library does not gate, check, or assume any particular caller role
  * for this function — consistent with every other function on this admin
- * surface (`assignRole`, `setGrants`, `createRole`, `grantModuleColumnAccess`,
- * etc.; none of them restrict by role). Deciding which role(s) in your own
+ * surface (`assignRole`, `setGrants`, `createRole`, etc.; none of them restrict by role). Deciding which role(s) in your own
  * application — an "admin" role, a module-owner role, a seed/CI script, or
  * any other role you define — may call this is entirely your application's
  * responsibility.
@@ -215,8 +214,7 @@ export async function addRoleParent(admin: AdminRepository, input: AddRoleParent
  *
  * This library does not gate, check, or assume any particular caller role
  * for this function — consistent with every other function on this admin
- * surface (`assignRole`, `setGrants`, `createRole`, `grantModuleColumnAccess`,
- * etc.; none of them restrict by role). Deciding which role(s) in your own
+ * surface (`assignRole`, `setGrants`, `createRole`, etc.; none of them restrict by role). Deciding which role(s) in your own
  * application — an "admin" role, a module-owner role, a seed/CI script, or
  * any other role you define — may call this is entirely your application's
  * responsibility.
@@ -238,8 +236,7 @@ export async function removeRoleParent(
  *
  * This library does not gate, check, or assume any particular caller role
  * for this function — consistent with every other function on this admin
- * surface (`assignRole`, `setGrants`, `createRole`, `grantModuleColumnAccess`,
- * etc.; none of them restrict by role). Deciding which role(s) in your own
+ * surface (`assignRole`, `setGrants`, `createRole`, etc.; none of them restrict by role). Deciding which role(s) in your own
  * application — an "admin" role, a module-owner role, a seed/CI script, or
  * any other role you define — may call this is entirely your application's
  * responsibility.
@@ -257,8 +254,7 @@ export async function listRoleParents(admin: AdminRepository, roleId: string): P
  *
  * This library does not gate, check, or assume any particular caller role
  * for this function — consistent with every other function on this admin
- * surface (`assignRole`, `setGrants`, `createRole`, `grantModuleColumnAccess`,
- * etc.; none of them restrict by role). Deciding which role(s) in your own
+ * surface (`assignRole`, `setGrants`, `createRole`, etc.; none of them restrict by role). Deciding which role(s) in your own
  * application — an "admin" role, a module-owner role, a seed/CI script, or
  * any other role you define — may call this is entirely your application's
  * responsibility.

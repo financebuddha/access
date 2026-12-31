@@ -29,10 +29,6 @@ ALTER TABLE "grants" ADD COLUMN "created_at" timestamp with time zone DEFAULT no
 ALTER TABLE "grants" ADD COLUMN "updated_at" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
 ALTER TABLE "grants" ADD COLUMN "created_by" uuid DEFAULT public.zg_current_caller_id();--> statement-breakpoint
 ALTER TABLE "grants" ADD COLUMN "updated_by" uuid DEFAULT public.zg_current_caller_id();--> statement-breakpoint
-ALTER TABLE "module_field_catalog" ADD COLUMN "created_at" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
-ALTER TABLE "module_field_catalog" ADD COLUMN "updated_at" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
-ALTER TABLE "module_field_catalog" ADD COLUMN "created_by" uuid DEFAULT public.zg_current_caller_id();--> statement-breakpoint
-ALTER TABLE "module_field_catalog" ADD COLUMN "updated_by" uuid DEFAULT public.zg_current_caller_id();--> statement-breakpoint
 ALTER TABLE "modules" ADD COLUMN "created_at" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
 ALTER TABLE "modules" ADD COLUMN "updated_at" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
 ALTER TABLE "modules" ADD COLUMN "created_by" uuid DEFAULT public.zg_current_caller_id();--> statement-breakpoint
@@ -98,9 +94,4 @@ CREATE TRIGGER "zg_audit_columns"
 DROP TRIGGER IF EXISTS "zg_audit_columns" ON "public"."role_parents";
 CREATE TRIGGER "zg_audit_columns"
   BEFORE UPDATE ON "public"."role_parents"
-  FOR EACH ROW EXECUTE FUNCTION "public"."zg_set_audit_columns"();
---> statement-breakpoint
-DROP TRIGGER IF EXISTS "zg_audit_columns" ON "public"."module_field_catalog";
-CREATE TRIGGER "zg_audit_columns"
-  BEFORE UPDATE ON "public"."module_field_catalog"
   FOR EACH ROW EXECUTE FUNCTION "public"."zg_set_audit_columns"();

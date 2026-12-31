@@ -2,10 +2,10 @@
 
 Org/department/role access control for backend apps: a plain data model, one
 SQL check you can paste into psql, and a framework-agnostic enforcement
-function. See
-`docs/Row & Column Security Integration.md` for a worked-example guide to
-row-level policies, column-level masking, and column write-permission
-checks (sections 8–9 below).
+function.
+
+Database row-level policies, per-user row policies, column masking and the
+module field catalog are not part of 0.1.0; they are planned for 0.2.0.
 
 - **Plain code, no magic.** No ORM, no decorators, no generated code.
 - **Minimal runtime surface.** Core has zero runtime dependencies. `check`/
@@ -55,7 +55,7 @@ Code flows `dev` → `staging` → `main`, always by pull request:
 - **`main`** (the default branch) receives pull requests only from `staging`. A merge into `main` starts a release
   (see "Releasing").
 
-Promotion pull requests (`dev` → `staging`, `staging` → `main`) use merge commits.
+Promotions (`dev` → `staging`, `staging` → `main`) are fast-forward only, with no merge commits.
 
 ## Wiring up a new project
 
@@ -63,8 +63,8 @@ Six steps end-to-end — this is the whole integration surface, there's
 nothing else to configure:
 
 1. **Install** (above).
-2. **Apply the schema** — run `migrations/0000_init.sql` against your
-   database once. If you already have tables under different names, don't
+2. **Apply the schema** — run every `.sql` file under `migrations/` against
+   your database once, in filename order. If you already have tables under different names, don't
    rename anything — pass a `schemaMapping` instead (see "Pre-existing
    tables?" below).
 3. **Construct one adapter at startup** — `createPgAdapter(pool)`. Do this
@@ -88,11 +88,13 @@ database schema or data without you explicitly running something yourself
 
 ### 1. Construct the adapter
 
-Create your own `users` table first, then run `migrations/0000_init.sql`
-against your database. It creates `orgs`, `departments`, `modules`, `roles`,
+Create your own `users` table first, then run every `.sql` file under
+`migrations/` against your database, in filename order. `0000_init.sql` creates `orgs`, `departments`, `modules`, `roles`,
 `grants`, and `assignments` (including the `assignments.user_id` foreign key
-to your `users(id)`). Apply any further files under `migrations/` in filename
-order if more are added later.
+to your `users(id)`); the later files are needed too.
+
+TypeScript projects also need `@types/pg` installed, because the type
+declarations refer to it.
 
 The SQL in `migrations/` is generated from `src/adapters/backends/pg-schema.ts` via
 [Drizzle](https://orm.drizzle.team)'s schema-as-code + `drizzle-kit generate`
@@ -327,11 +329,6 @@ before that `SET` necessarily finishes, which can surface as a
 "client already executing a query" error under load. `schema` has no such
 race, since it's spliced directly into each generated statement.
 
-`schema` also flows into `toRowPolicyCoreMapping(schemaMapping)` automatically
-(see section 8), so a custom schema is configured once, not once per
-subsystem. An explicit `opts.schema` passed to `toRowPolicyCoreMapping`
-still overrides it when both are given.
-
 #### Loading `schemaMapping` from a JSON file
 
 `loadSchemaMappingFromFile(path)` reads and validates a `PartialSchemaMapping`
@@ -355,318 +352,14 @@ individually, exactly like passing a `PartialSchemaMapping` object inline. A
 missing file, malformed JSON, or an invalid identifier anywhere in the file
 throws `ConfigError` naming the path.
 
-### 8. Row-level policies (Postgres RLS, experimental)
-
-In addition to app-applied `scopeWhere()`, `@zap-in/access` can generate
-Postgres RLS setup so reads are filtered by the database (default deny,
-no per-query app changes). Admin-defined policies are stored as data (no DDL
-per policy change). Current implementation is **read-only (`SELECT`)** and
-Postgres-only.
-
-```ts
-import {
-  generateRowPolicyBaseSql,
-  generateRowPolicyTableSql,
-  createIdentityAwarePool,
-  withCallerIdentity,
-  createRowPolicy,
-} from '@zap-in/access';
-import { createPgRowPolicyRepository } from '@zap-in/access/adapters/backends/pg';
-
-// 1) One-time (review & apply generated SQL yourself): shared objects + per-table RLS
-// Rollout safety: seed row policies matching current access BEFORE applying this on a
-// live table — default deny means zero matching policies = zero rows for everyone.
-await pool.query(generateRowPolicyBaseSql().sql);
-await pool.query(generateRowPolicyTableSql({ table: 'sales_reports' }).sql);
-
-// 2) Manage policies as data (no DDL)
-const policyRepo = createPgRowPolicyRepository(pool);
-await createRowPolicy(policyRepo, {
-  tableName: 'sales_reports',
-  roleId,
-  orgId,
-  constraints: { region_code: ['X'] }, // column -> allowed values
-});
-
-// 3) Wrap the pool once at startup — every existing pool.query(...) call
-// elsewhere in the app keeps working completely unchanged.
-const pool = createIdentityAwarePool(rawPgPool);
-
-// Bind caller identity once per request (or other logical unit of work).
-// A query run with no enclosing withCallerIdentity passes through unchanged.
-app.use((req, res, next) => {
-  withCallerIdentity({ userId: req.user.id, orgId: req.user.orgId }, () => next()).catch(next);
-});
-
-// ...anywhere else in the app, no call-site changes at all:
-const { rows } = await pool.query('SELECT * FROM sales_reports');
-// rows are filtered by matching policies; no identity / no match => zero rows
-```
-
-For code that wants an explicit client/transaction handle instead (e.g. an
-isolated script rather than a whole app), `setRowPolicyIdentity(client, {
-userId, orgId })` and `withRowPolicyIdentity(pool, { userId, orgId }, work)`
-are also exported — `work` receives the `client` directly, so call sites
-using this form do need to run through it explicitly, unlike
-`createIdentityAwarePool`/`withCallerIdentity` above.
-
-**Transactions:** `createIdentityAwarePool` runs each `pool.query(...)` in its
-own transaction (that is how the identity reaches the database), so several
-queries issued through it are **not** atomic together, and a client obtained
-with `pool.connect()` is not identity-bound. For work that must commit or roll
-back as one unit, hold one connection with `withRowPolicyIdentity` (needs an
-`orgId`) or `withCallerTransaction` (below; `orgId` optional).
-
-Notes: generated base SQL can be configured for core `assignments` schema/mapping
-and session GUC names — use `toRowPolicyCoreMapping(schemaMapping)` if you already
-pass a custom `schemaMapping` to `createPgAdapter`, rather than configuring it twice;
-policy identifiers are validated. **Privileges/threat model:** the
-evaluation function runs as invoker by default, so the querying role needs read access to
-the policy table and core assignment data it consults; grant least privilege. The app role
-should be `NOBYPASSRLS` and must not have unintended direct access paths that bypass RLS.
-Superusers/table owners/bypass roles can bypass RLS by Postgres rules.
-
-### 9. Column-level masking (Postgres shared view, experimental)
-
-Restricts *which columns* a role can see, independent of row-level policies
-(which restrict *which rows*). A single generated view per table
-(`<table>_secured`) masks non-exempt columns to `NULL` unless a matching
-admin-defined column policy grants the caller's role visibility — admin
-changes are plain data writes, no DDL, same model as row-level policies.
-Masking is `NULL`-based, not column omission (a masked column is present in
-the result with a `NULL` value). True per-caller omission isn't offered: it would
-need a separate view per role, regenerated by a developer on every permission
-change. The
-base table is never modified; application code points queries at the view.
-
-```ts
-import {
-  generateColumnPolicyBaseSql,
-  generateColumnMaskViewSql,
-  createColumnPolicy,
-} from '@zap-in/access';
-import { createPgColumnPolicyRepository } from '@zap-in/access/adapters/backends/pg';
-
-// 1) One-time (review & apply generated SQL yourself): shared objects + masked view
-// Rollout safety: seed column policies matching current visibility BEFORE pointing app
-// queries at the view — a column with zero matching policies is NULL for everyone.
-await pool.query(generateColumnPolicyBaseSql().sql);
-await pool.query(
-  generateColumnMaskViewSql({
-    table: 'accounts',
-    columns: ['id', 'org_id', 'region_code', 'ssn'],
-    exemptColumns: ['id', 'org_id'], // never masked, e.g. primary/foreign keys
-  }).sql
-);
-
-// 2) Manage column permissions as data (no DDL)
-const columnPolicyRepo = createPgColumnPolicyRepository(pool);
-await createColumnPolicy(columnPolicyRepo, {
-  tableName: 'accounts',
-  columnName: 'region_code',
-  roleId,
-  orgId,
-});
-
-// 3) Query the view with the same identity binding already set up for
-// row-level policies (createIdentityAwarePool/withCallerIdentity, or
-// withRowPolicyIdentity) — no second identity mechanism.
-await withCallerIdentity({ userId, orgId }, async () => {
-  const { rows } = await pool.query('SELECT * FROM accounts_secured');
-  // region_code is NULL unless a matching column policy grants visibility;
-  // ssn stays NULL for everyone until a policy for it is created; id/org_id
-  // are always real values (exempt). If the base table also has an active
-  // row-level policy, row filtering applies too (security_invoker = true).
-});
-```
-
-Notes: **Privileges/threat model:** `zg_column_visible` runs as invoker by default, so the
-querying role needs read access to column-policy and core assignment data; grant least
-privilege. Query the secured view with an app role that cannot bypass protections via
-direct base-table access or privileged roles (superusers/owners/bypass roles are outside
-the app threat model).
-
-**One location, every column-policy call site:** `generateColumnPolicyBaseSql`,
-`generateColumnMaskViewSql`, `assertColumnsWritable`, and
-`createPgColumnPolicyRepository` each take their own `schema`/`policySchema`
-option independently — easy to set it at one call site and forget another
-when column-policy objects live in a non-`public` schema. Construct a
-`ColumnPolicyLocation` once and pass it to all four instead:
-
-```ts
-import {
-  generateColumnPolicyBaseSql,
-  generateColumnMaskViewSql,
-  assertColumnsWritable,
-  type ColumnPolicyLocation,
-} from '@zap-in/access';
-import { createPgColumnPolicyRepository } from '@zap-in/access/adapters/backends/pg';
-
-const location: ColumnPolicyLocation = { schema: 'zg_sec' };
-
-await pool.query(generateColumnPolicyBaseSql({ location }).sql);
-await pool.query(generateColumnMaskViewSql({ table: 'widgets', columns: [...], location }).sql);
-
-const columnPolicyRepo = createPgColumnPolicyRepository(pool, { location });
-await assertColumnsWritable(db, { tableName: 'widgets', columns: ['secret'] }, { location });
-```
-
-An explicit `schema`/`policySchema`/`policyTable` passed directly to any of
-these functions still wins over the matching `location` field — `location`
-is additive sugar, not a silent override.
-
-**View in a separate schema from the base table:** `schema` on
-`generateColumnMaskViewSql` qualifies the base table (`FROM`); `viewSchema`
-(defaults to `schema`) independently qualifies the view's own location —
-set it to put masked views in a separate, more-restricted schema from the
-tables they read, without the view qualifier having to match the table's:
-
-```ts
-await pool.query(
-  generateColumnMaskViewSql({
-    schema: 'biz',
-    viewSchema: 'biz_read', // view created here, reading from biz.widgets
-    table: 'widgets',
-    columns: ['id', 'org_id', 'secret'],
-    exemptColumns: ['id', 'org_id'],
-  }).sql
-);
-// -> CREATE VIEW "biz_read"."widgets_secured" ... FROM "biz"."widgets";
-```
-
-**Write permission check**: `canWrite` on a
-column policy is checked, not enforced by a generated write surface — call
-`assertColumnsWritable` immediately before your own ordinary `INSERT`/
-`UPDATE`, passing exactly the columns that statement sets. There is no
-second write path to bypass, and no new behavior around defaults,
-`RETURNING`, or `ON CONFLICT` — Postgres handles your unmodified statement
-exactly as it always has.
-
-```ts
-import { assertColumnsWritable } from '@zap-in/access';
-
-await withCallerIdentity({ userId, orgId }, async () => {
-  await assertColumnsWritable(pool, { tableName: 'accounts', columns: ['region_code'] });
-  // throws ForbiddenError naming the denied column(s) if not writable; otherwise:
-  await pool.query('UPDATE accounts SET region_code = $1 WHERE id = $2', [value, id]);
-
-  // optional: read the row back through the masked view for a masked result
-  const { rows } = await pool.query('SELECT * FROM accounts_secured WHERE id = $1', [id]);
-});
-```
-
-(An earlier `INSTEAD OF` trigger design that wrote through `<table>_secured`
-directly was implemented, found to have confirmed data-loss and `RETURNING`
-bugs, and discarded.)
-
-### 10. Module field catalog (bridging modules to RLS/CLSV, experimental)
-
-Row-level policies and column-level masking are always table/column-based
-— but the base access-control model's `modules` are an admin-facing
-abstraction with no fixed shape in the database (one module can span
-several tables, each with several columns). This bridges the two: a
-developer registers, once in reviewed code, a mapping from
-`(moduleKey, fieldKey)` to the real `(tableName, columnName)` it lives on.
-Admin-facing grant functions built on top accept only `moduleKey`/
-`fieldKey` — human-chosen names — and never a table or column name, at any
-point, in any request or response.
-
-```ts
-import {
-  createModuleFieldCatalog,
-  grantModuleColumnAccess,
-  grantModuleRowConstraint,
-  grantModuleScope,
-} from '@zap-in/access';
-
-// Once, at startup, in your own reviewed code — never from a request handler:
-const catalog = createModuleFieldCatalog([
-  { moduleKey: 'email_management', fieldKey: 'name', tableName: 'contacts', columnName: 'name' },
-  { moduleKey: 'email_management', fieldKey: 'surname', tableName: 'contacts', columnName: 'surname' },
-  { moduleKey: 'email_management', fieldKey: 'age', tableName: 'profiles', columnName: 'age' },
-  { moduleKey: 'email_management', fieldKey: 'profession', tableName: 'profiles', columnName: 'profession' },
-]);
-
-// Admin-facing code only ever sees moduleKey/fieldKey — never 'contacts'/'profiles':
-await grantModuleColumnAccess(catalog, columnPolicyRepo, {
-  moduleKey: 'email_management', fieldKey: 'age', roleId, orgId, canRead: true,
-});
-
-await grantModuleRowConstraint(catalog, rowPolicyRepo, {
-  moduleKey: 'email_management',
-  fields: [{ fieldKey: 'age', allowedValues: [30, 40, 50] }],
-  roleId, orgId,
-});
-
-// Scopes a role to an org/department across every table the module spans,
-// in one call — creates one dimension-only row policy per distinct table
-// (here: one for `contacts`, one for `profiles`) without the caller ever
-// knowing there were two:
-await grantModuleScope(catalog, rowPolicyRepo, { moduleKey: 'email_management', roleId, orgId, departmentId });
-```
-
-Any registered field can be used for a column grant, a row constraint,
-both, or neither — registering it only makes it *eligible*, never
-*subject to*, either mechanism; RLS/CLSV adoption per field stays entirely
-optional. The catalog is a plain in-process object (not a database table),
-which is what makes "never admin-writable" an actual guarantee rather than
-a convention.
-
-`createModuleFieldCatalog` above is the in-code option: entries live in
-reviewed application code, loaded once at startup. If you'd rather manage
-entries through an admin UI the same way roles/grants/policies already are,
-use the persisted option instead — a `module_field_catalog` table, a
-`ModuleFieldCatalogRepository` with a Postgres implementation, and
-`loadModuleFieldCatalog` to build the identical `ModuleFieldCatalog` shape
-from it:
-
-```ts
-import { createModuleFieldCatalogEntry, loadModuleFieldCatalog } from '@zap-in/access';
-import { createPgModuleFieldCatalogRepository } from '@zap-in/access/adapters/backends/pg';
-
-const repository = createPgModuleFieldCatalogRepository(pool);
-
-await createModuleFieldCatalogEntry(repository, {
-  moduleKey: 'email_management',
-  fieldKey: 'age',
-  tableName: 'profiles',
-  columnName: 'age',
-});
-
-// A one-shot, synchronous snapshot — same resolve/listFields/tablesForModule
-// shape as createModuleFieldCatalog. Does not reflect later writes; call
-// again to see updates.
-const catalog = await loadModuleFieldCatalog(repository);
-```
-
-If you're not using the library's own Drizzle-managed migrations (e.g. a
-custom schema/table name), `generateModuleFieldCatalogBaseSql` generates the
-catalog table's DDL — matching `PersistedModuleFieldCatalogEntry`
-field-by-field — the same way `generateRowPolicyBaseSql`/
-`generateColumnPolicyBaseSql` generate the other two policy subsystems'
-base tables:
-
-```ts
-import { generateModuleFieldCatalogBaseSql } from '@zap-in/access';
-
-const { sql } = generateModuleFieldCatalogBaseSql({ schema: 'zg_sec' });
-// review, then apply as your own migration — never executed by the library
-```
-
-Like the row/column-policy generators, this never executes anything — it
-only returns SQL text for you to review and apply.
-
-### 11. Created/updated metadata (`created_at`/`updated_at`/`created_by`/`updated_by`)
+### 8. Created/updated metadata (`created_at`/`updated_at`/`created_by`/`updated_by`)
 
 Every table this library owns (`orgs`/`departments`/`modules`/`roles`/
-`grants`/`assignments`/`role_parents`/`module_field_catalog`, plus
-`row_policies`/`column_policies`) carries `created_at`/`updated_at`
+`grants`/`assignments`/`role_parents`) carries `created_at`/`updated_at`
 timestamps and `created_by`/`updated_by` caller-id columns, populated
 entirely by the database — no function signature changes anywhere.
 Timestamps are always correct, with zero setup. Caller ids need nothing
-beyond what you've likely already adopted for row-level policies: wrap the
-write in `withCallerIdentity` (or `withRowPolicyIdentity`), the same call
-you already make there.
+beyond wrapping the write in `withCallerIdentity`.
 
 ```ts
 import { withCallerIdentity } from '@zap-in/access';
@@ -679,8 +372,7 @@ await withCallerIdentity({ userId, orgId }, async () => {
 
 **No organization? No problem.** Only `userId` is needed for the audit
 columns; `orgId` is optional in `withCallerIdentity`, `setCallerIdentity` and
-`withCallerTransaction` (row-level policies are the only feature that needs
-it, and fail closed without it). For an admin API that has a caller but no
+`withCallerTransaction`. For an admin API that has a caller but no
 organization, and wants several writes to commit or roll back together:
 
 ```ts
@@ -730,11 +422,15 @@ with Postgres's own "column does not exist"); names are validated as
 identifiers (`ConfigError` otherwise). `created_at`/`created_by` are
 immutable even against an `UPDATE` that explicitly tries to change them.
 
-### 12. Remove, rename, deactivate and org-scoped grants (admin UIs)
+### 9. Remove, rename, deactivate and org-scoped grants (admin UIs)
 
 Five things an admin backoffice needs beyond `assignRole`/`setGrants`. All are
 plain functions, and everything that touches a new column is **opt-in**, so
 upgrading changes nothing until you use it.
+
+An adapter without the mapping sees only org-less grants: it does not apply,
+list, change or remove the grant of one organization. So while some instances
+are not mapped yet, those grants do not take effect on them.
 
 ```ts
 import {
@@ -809,89 +505,6 @@ constraint over those columns plus `org_id`, `NULLS NOT DISTINCT`** (Postgres
 15+, which the `assignments` constraint already needs), because a primary key
 cannot contain a nullable column. Your own tables (for example with TEXT ids)
 need the equivalent change; use `migrations/0003_admin_ui_gaps.sql` as the reference.
-
-### 13. User row policies (per-user RLS from your own mapping table, experimental)
-
-Row-level policies (§8) decide visibility by **role**. User row policies decide it per **user**, from a mapping table you
-already own — e.g. `account_assignments(user_id, region_code)` saying which regions each person looks after. A policy
-is data: it names the protected table, the column to compare, and where a user's allowed values live. Creating or
-changing one never needs DDL; Postgres RLS enforces it against the user id bound by `withCallerIdentity` /
-`setCallerIdentity` (no `orgId` needed).
-
-```ts
-import {
-  generateUserRowPolicyBaseSql,
-  generateUserRowPolicyTableSql,
-  createUserRowPolicy,
-  withCallerIdentity,
-  createIdentityAwarePool,
-} from '@zap-in/access';
-import { createPgUserRowPolicyRepository } from '@zap-in/access/adapters/backends/pg';
-
-// 1) Once per database, and once per protected table: review, then apply in a migration.
-generateUserRowPolicyBaseSql({ schema: 'crm' }).sql;
-generateUserRowPolicyTableSql({ schema: 'crm', table: 'accounts', policySchema: 'crm' }).sql;
-
-// 2) Policies are data (an admin page can call these at runtime).
-const repo = createPgUserRowPolicyRepository(pool, { schema: 'crm' });
-await createUserRowPolicy(repo, {
-  table: { schema: 'crm', name: 'accounts' },
-  targetColumn: 'region_code',
-  support: { schema: 'crm', table: 'account_assignments', userColumn: 'user_id', valueColumn: 'region_code' },
-  whenNoRecord: 'deny', // a user with no assignment sees nothing ('allow': sees everything)
-});
-
-// 3) Bind the caller per request; queries are filtered by the database.
-const appPool = createIdentityAwarePool(rawPool);
-await withCallerIdentity({ userId }, () => appPool.query('SELECT * FROM crm.accounts'));
-```
-
-**What a user sees**, per policy:
-
-| Situation | Result |
-|---|---|
-| The support table has values for the user | only rows whose `targetColumn` is one of them (a NULL column never matches) |
-| No record (no rows, empty array, only NULLs, dangling junction) | `whenNoRecord`: `'deny'` (default) → nothing, `'allow'` → not restricted |
-| No / malformed user id bound | `whenNoIdentity`: `'deny'` (default) → nothing, `'allow'` → not restricted |
-| The user has an active assignment to a role in `bypassRoleIds` | not restricted |
-| Several active policies on one table | every one must allow the row (AND); inactive policies restrict nothing |
-
-**Support table shapes** — any cardinality, stored the way you already store it:
-
-| Shape | Declare |
-|---|---|
-| Pair rows (`user_id`, `value`) — 1:1, 1:N, N:1, N:N | defaults |
-| Array of values per user (`text[]` or `jsonb` array) | `valueKind: 'array'` |
-| Array of users per value (`uuid[]` or `jsonb` array) | `userKind: 'array'` |
-| user → group → values (`user_teams` + `team_regions`) | `junction: { table, userColumn, keyColumn }` + `support.keyColumn` |
-| Only some support rows count | `support.scope: { column, value }` |
-
-Saving a policy checks every table/column against the catalog (`InvalidReferenceError` for a missing one or a kind that
-does not match the column), that compared columns are text-like, `uuid`, integers, `numeric` or `boolean`
-(`ConfigError` otherwise), and that no support/junction table is itself protected (no recursive evaluation).
-`listUserRowPolicies` reports `enforced: false` until the table SQL has been applied. `userRowWhere(repo, { userId,
-schema, table }, alias, paramOffset)` returns the same decision as a WHERE fragment for queries outside RLS (the
-repository must be built on a **pool**).
-
-**Generated table SQL options:** `includeWrites` (default `true`) filters writes too — `UPDATE` / `DELETE` reach only
-visible rows and writes producing invisible rows are rejected; `false` makes a reads-only policy (see the warning
-below). `standalone` (default `true`) adds a permissive allow-all policy — set it `false` when the table already has
-permissive policies (e.g. §8 role policies) that the user row policy should narrow. The user row policy is always
-`RESTRICTIVE`: it never widens access. Its decision is computed once per statement, not per row.
-
-**Read before enabling:**
-
-- **Role separation.** Owners, superusers and `BYPASSRLS` roles are never filtered. The app must connect as a non-owner
-  role with `SELECT` on the protected table, each support/junction table, the policy table, and (for `bypassRoleIds`)
-  the assignments table.
-- **`whenNoRecord: 'allow'` widens access when records disappear:** removing a user's last support record makes them
-  see every row, on the very next query.
-- **`includeWrites: false` leaves writes unprotected.** Postgres then applies the policy to `UPDATE` / `DELETE` only
-  when the statement reads columns, so a bare `DELETE FROM t` by a restricted user reaches every row. Keep the default
-  unless a table is truly read-only for the app. Run background writers (pipelines, imports) as the owner role, which
-  RLS never filters.
-- **Rollout:** once the table SQL is applied, active policies apply at once; create the policies and their support data
-  first.
 
 ## Config reference
 

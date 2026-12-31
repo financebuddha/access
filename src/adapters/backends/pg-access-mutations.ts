@@ -6,6 +6,7 @@ import type {
   SetUserAssignmentsActiveInput,
 } from '@/admin/types.js';
 import { createConfigError, createInvalidReferenceError } from '@/shared/errors.js';
+import { orgLessGrant } from '@/adapters/backends/pg-check-sql.js';
 import { isForeignKeyViolation, parseForeignKeyDetail } from '@/adapters/backends/pg-errors.js';
 import { quoteIdent, quoteQualified } from '@/engine/schema-mapping.js';
 import type { SchemaMapping } from '@/engine/schema-mapping.js';
@@ -14,14 +15,14 @@ import type { PgQueryable } from '@/adapters/backends/pg.js';
 
 /**
  * ` AND <org> IS NOT DISTINCT FROM $n` when `grants.orgId` is mapped (a null
- * `orgId` targets the org-less row), otherwise nothing. An `orgId` given
+ * `orgId` targets the org-less row); unmapped, only the org-less row. An `orgId` given
  * without the mapping is a caller error, not something to ignore.
  */
 function grantOrgCondition(mapping: SchemaMapping, orgId: string | null | undefined, param: number): string {
   const org = mapping.grants.orgId;
   if (org === undefined) {
     if (orgId !== undefined && orgId !== null) throw createConfigError('schemaMapping.grants.orgId');
-    return '';
+    return `\n  AND ${orgLessGrant(quoteIdent(mapping.grants.table))}`;
   }
   return `\n  AND ${quoteIdent(org)} IS NOT DISTINCT FROM $${String(param)}`;
 }
@@ -57,9 +58,10 @@ WHERE ${q(g.roleId)} = $1 AND ${q(g.departmentId)} = $2 AND ${q(g.moduleId)} = $
  * and must work whether or not migration 0003 was applied;
  * `ON CONFLICT (role, department, module)` cannot do that, because after 0003
  * no unique constraint covers exactly those columns. So the unmapped form is
- * update-then-insert in one statement; `ON CONFLICT DO NOTHING` (no target)
- * absorbs the rare race where two callers insert the same new pair at once,
- * leaving one writer's value.
+ * update-then-insert in one statement. When two callers insert the same new
+ * pair at once, `ON CONFLICT DO NOTHING` (no target) makes the later one write
+ * nothing; the statement then reports `written = false`, and `setGrants` runs
+ * it again so that the update applies.
  */
 export function buildSetGrantsQuery(mapping: SchemaMapping): string {
   const g = mapping.grants;
@@ -77,12 +79,16 @@ DO UPDATE SET ${q(g.actions)} = EXCLUDED.${q(g.actions)}
 WITH updated AS (
   UPDATE ${qt(g.table)} SET ${q(g.actions)} = $4
   WHERE ${q(g.roleId)} = $1 AND ${q(g.departmentId)} = $2 AND ${q(g.moduleId)} = $3
+    AND ${orgLessGrant(q(g.table))}
   RETURNING 1
-)
+), inserted AS (
 INSERT INTO ${qt(g.table)} (${q(g.roleId)}, ${q(g.departmentId)}, ${q(g.moduleId)}, ${q(g.actions)})
 SELECT $1, $2, $3, $4
 WHERE NOT EXISTS (SELECT 1 FROM updated)
 ON CONFLICT DO NOTHING
+  RETURNING 1
+)
+SELECT EXISTS (SELECT 1 FROM updated) OR EXISTS (SELECT 1 FROM inserted) AS written
 `;
 }
 
@@ -137,7 +143,12 @@ export function createPgAccessMutations(pool: PgQueryable, mapping: SchemaMappin
       const params: unknown[] = [input.roleId, input.departmentId, input.moduleId, input.actions];
       if (mapped) params.push(input.orgId ?? null);
       try {
-        await pool.query(buildSetGrantsQuery(mapping), params);
+        const sql = buildSetGrantsQuery(mapping);
+        const run = async () => (await pool.query<{ written?: boolean }>(sql, params)).rows[0]?.written;
+        // Only the unmapped form reports `written`; see buildSetGrantsQuery.
+        // A second `false` means something else keeps the row from being written, such as a trigger of the
+        // caller's that skips unchanged rows; that was not an error before and is not one now.
+        if ((await run()) === false) await run();
       } catch (err) {
         if (isForeignKeyViolation(err)) {
           const detail = parseForeignKeyDetail(err);

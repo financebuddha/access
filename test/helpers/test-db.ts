@@ -16,6 +16,11 @@ function migrationFilesInOrder(): string[] {
     .sort();
 }
 
+/** Creates the table of the module field catalog, which the released migrations leave out. */
+export async function applyModuleFieldCatalog(pool: pg.Pool): Promise<void> {
+  await pool.query(readFileSync(path.join(here, '..', 'fixtures', 'module-field-catalog.sql'), 'utf8'));
+}
+
 export function testDatabaseUrl(): string {
   return process.env.TEST_DATABASE_URL ?? 'postgres://postgres:postgres@localhost:55432/access_control_test';
 }

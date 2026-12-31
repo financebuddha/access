@@ -15,13 +15,22 @@ function assignmentActive(mapping: SchemaMapping, lead = ' '): string {
 }
 
 /**
+ * With `grants.orgId` unmapped, only org-less grants exist for this adapter: a grant another service made for one
+ * organization must not apply to all of them. The column is read from the row as JSON, so the SQL also runs on a
+ * grants table that does not have it (before migration 0003).
+ */
+export function orgLessGrant(row: string): string {
+  return `(to_jsonb(${row}.*) ->> 'org_id') IS NULL`;
+}
+
+/**
  * Candidate grant rows for the assignment's org ($2): with `grants.orgId`
  * mapped, a grant is a candidate when it is org-less or belongs to that org.
- * Any candidate "closes" the role (inheritance stops there). Empty when unmapped.
+ * Any candidate "closes" the role (inheritance stops there). Unmapped, only org-less rows are candidates.
  */
 function candidateGrantFilter(mapping: SchemaMapping, alias = 'g'): string {
   const org = mapping.grants.orgId;
-  if (!org) return '';
+  if (!org) return `\n            AND ${orgLessGrant(alias)}`;
   const col = `${alias}.${quoteIdent(org)}`;
   return `\n            AND (${col} IS NULL OR ${col} = $2)`;
 }
@@ -29,12 +38,12 @@ function candidateGrantFilter(mapping: SchemaMapping, alias = 'g'): string {
 /**
  * The one grant row that applies to a role in org $2: a candidate, minus the
  * org-less row when an org-specific row exists for the same
- * (role, department, module). Empty when `grants.orgId` is unmapped.
+ * (role, department, module). With `grants.orgId` unmapped, the org-less row.
  */
 function effectiveGrantFilter(mapping: SchemaMapping, alias = 'g'): string {
   const g = mapping.grants;
   const org = g.orgId;
-  if (!org) return '';
+  if (!org) return `\n                      AND ${orgLessGrant(alias)}`;
   const q = quoteIdent;
   const qt = (table: string) => quoteQualified(mapping.schema, table);
   const col = `${alias}.${q(org)}`;

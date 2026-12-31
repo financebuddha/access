@@ -1,9 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import {
-  createConfigError,
-  createDuplicateCatalogEntryError,
-  createInvalidReferenceError,
-} from '@/shared/errors.js';
+import { createConfigError, createInvalidReferenceError } from '@/shared/errors.js';
+import { createDuplicateCatalogEntryError } from '@/engine/module-field-catalog/errors.js';
 import { quoteIdent } from '@/engine/schema-mapping.js';
 import type { PgQueryable } from '@/adapters/backends/pg.js';
 import type {

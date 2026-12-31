@@ -29,6 +29,20 @@
       "when": 1796033443400,
       "tag": "0003_admin_ui_gaps",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798708907180,
+      "tag": "0004_grants_replica_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798714603557,
+      "tag": "0005_admin_role_guard",
+      "breakpoints": true
     }
   ]
 }

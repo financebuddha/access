@@ -5,7 +5,7 @@ import { createModuleFieldCatalog, loadModuleFieldCatalog } from '@/engine/modul
 import { createPgModuleFieldCatalogRepository } from '@/adapters/backends/pg-module-field-catalog.js';
 import { createModuleFieldCatalogEntry } from '@/engine/module-field-catalog/catalog-admin.js';
 import { isConfigError } from '@/shared/errors.js';
-import { freshTestPool } from '../helpers/test-db.js';
+import { applyModuleFieldCatalog, freshTestPool } from '../helpers/test-db.js';
 
 describe('createModuleFieldCatalog', () => {
   it('resolves fields to their real table/column', () => {
@@ -101,6 +101,7 @@ describe('loadModuleFieldCatalog', () => {
 
   beforeAll(async () => {
     pool = await freshTestPool();
+    await applyModuleFieldCatalog(pool);
   });
 
   afterAll(async () => {

@@ -1,3 +1,4 @@
+import { orgLessGrant } from '@/adapters/backends/pg-check-sql.js';
 import { quoteIdent, quoteQualified } from '@/engine/schema-mapping.js';
 import type { SchemaMapping } from '@/engine/schema-mapping.js';
 import type { ListOptions } from '@/engine/admin-repository.js';
@@ -164,7 +165,7 @@ SELECT g.${q(g.roleId)} AS role_id, r.${q(r.name)} AS role_name,
 FROM ${qt(g.table)} g
 JOIN ${qt(r.table)} r ON r.${q(r.id)} = g.${q(g.roleId)}
 JOIN ${qt(d.table)} d ON d.${q(d.id)} = g.${q(g.departmentId)}
-JOIN ${qt(m.table)} m ON m.${q(m.id)} = g.${q(g.moduleId)}${g.orgId ? `\nLEFT JOIN ${qt(o.table)} o ON o.${q(o.id)} = g.${q(g.orgId)}` : ''}
+JOIN ${qt(m.table)} m ON m.${q(m.id)} = g.${q(g.moduleId)}${g.orgId ? `\nLEFT JOIN ${qt(o.table)} o ON o.${q(o.id)} = g.${q(g.orgId)}` : `\nWHERE ${orgLessGrant('g')}`}
 ORDER BY ${orderByPrefix(order, 'g')}r.${q(r.name)}, d.${q(d.name)}, m.${q(m.key)}${g.orgId ? `, o.${q(o.name)} NULLS FIRST` : ''}
 `;
 }

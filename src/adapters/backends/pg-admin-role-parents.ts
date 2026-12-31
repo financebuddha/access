@@ -1,4 +1,5 @@
-import type { Pool, PoolClient } from 'pg';
+import type { Pool } from 'pg';
+import { createConfigError } from '@/shared/errors.js';
 import { quoteIdent, quoteQualified } from '@/engine/schema-mapping.js';
 import type { SchemaMapping } from '@/engine/schema-mapping.js';
 import type { AdminRole } from '@/engine/admin-repository.js';
@@ -75,34 +76,101 @@ export async function fetchRoleAncestors(
  * the `INSERT`). Serializing writers is cheap here: this is an
  * admin-operation-rate path, not the hot `check`/`explain` read path.
  *
- * If `pool` is a real `Pool`, a dedicated client is checked out for the
- * duration so `BEGIN`/the lock/the work/`COMMIT` all run on the same
- * connection; if `pool` is already a single connection (a `Client` or
- * `PoolClient` the caller handed us directly), the transaction runs
- * directly on it instead of trying to check out a second connection from
- * something that isn't a pool.
+ * A `Pool` gets a dedicated client and a `READ COMMITTED` transaction of its
+ * own, so that the check reads what the writer before it committed. On a single
+ * connection (a `Client` or `PoolClient`) the work joins the transaction the
+ * caller has open, under a savepoint, so that their commit or rollback still
+ * decides it; that transaction must be `READ COMMITTED`. With none open, one is
+ * started here. Calls made through this function on one connection take turns;
+ * other queries must not run on that connection at the same time, as a failure
+ * here rolls them back too.
  */
 export async function withRoleParentsWriteLock<T>(
   pool: PgQueryable,
   mapping: SchemaMapping,
   fn: (db: PgQueryable) => Promise<T>
 ): Promise<T> {
-  const maybePool = pool as Partial<Pool>;
-  const ownsClient = typeof maybePool.connect === 'function';
-  const client: PgQueryable = ownsClient ? await (pool as Pool).connect() : pool;
+  const work = async (db: PgQueryable): Promise<T> => {
+    await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [mapping.roleParents.table]);
+    return fn(db);
+  };
 
-  try {
-    await client.query('BEGIN');
+  if (isPool(pool)) {
+    const client = await pool.connect();
     try {
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [mapping.roleParents.table]);
-      const result = await fn(client);
-      await client.query('COMMIT');
-      return result;
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      throw err;
+      return await inTransaction(client, work);
+    } finally {
+      client.release();
     }
-  } finally {
-    if (ownsClient) (client as PoolClient).release();
+  }
+
+  return inTurn(pool, async () => {
+    if (isSingleConnection(pool) && (await openSavepoint(pool))) return inSavepoint(pool, work);
+    return inTransaction(pool, work);
+  });
+}
+
+/** A `PoolClient` has `release`; a `Client` has `connectionParameters`. A `Pool`, or a wrapper of one, has neither. */
+function isSingleConnection(db: PgQueryable): boolean {
+  const candidate = db as unknown as { release?: unknown; connectionParameters?: unknown };
+  return typeof candidate.release === 'function' || candidate.connectionParameters !== undefined;
+}
+
+/** Whether `db` hands out dedicated connections. */
+export function isPool(db: PgQueryable): db is Pool {
+  return typeof (db as Partial<Pool>).connect === 'function' && !isSingleConnection(db);
+}
+
+const turns = new WeakMap<PgQueryable, Promise<unknown>>();
+
+/** Runs `fn` after every earlier one for the same connection has finished, whether or not it succeeded. */
+function inTurn<T>(db: PgQueryable, fn: () => Promise<T>): Promise<T> {
+  const result = (turns.get(db) ?? Promise.resolve()).then(fn, fn);
+  turns.set(
+    db,
+    result.catch(() => undefined)
+  );
+  return result;
+}
+
+const SAVEPOINT = 'zg_role_parents';
+
+/** False when no transaction is open (SQLSTATE 25P01). */
+async function openSavepoint(db: PgQueryable): Promise<boolean> {
+  try {
+    await db.query(`SAVEPOINT ${SAVEPOINT}`);
+    return true;
+  } catch (err) {
+    if ((err as { code?: unknown }).code === '25P01') return false;
+    throw err;
+  }
+}
+
+async function inSavepoint<T>(db: PgQueryable, work: (db: PgQueryable) => Promise<T>): Promise<T> {
+  try {
+    const { rows } = await db.query<{ transaction_isolation: string }>('SHOW transaction_isolation');
+    const level = rows[0]?.transaction_isolation;
+    if (level !== 'read committed' && level !== 'read uncommitted') {
+      throw createConfigError('roleParents (needs a read committed transaction)');
+    }
+    const result = await work(db);
+    await db.query(`RELEASE SAVEPOINT ${SAVEPOINT}`);
+    return result;
+  } catch (err) {
+    await db.query(`ROLLBACK TO SAVEPOINT ${SAVEPOINT}`).catch(() => undefined);
+    await db.query(`RELEASE SAVEPOINT ${SAVEPOINT}`).catch(() => undefined);
+    throw err;
+  }
+}
+
+async function inTransaction<T>(db: PgQueryable, work: (db: PgQueryable) => Promise<T>): Promise<T> {
+  await db.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+  try {
+    const result = await work(db);
+    await db.query('COMMIT');
+    return result;
+  } catch (err) {
+    await db.query('ROLLBACK').catch(() => undefined);
+    throw err;
   }
 }

@@ -27,7 +27,7 @@ export async function withCallerIdentity<T>(identity: CallerIdentity, fn: () => 
 }
 
 export interface IdentityAwarePoolOptions {
-  /** Session GUC names forwarded to `setRowPolicyIdentity`. */
+  /** Names of the session settings that carry the caller identity. */
   session?: RowPolicySessionConfig;
 }
 

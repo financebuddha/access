@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installed by `npm install` (see scripts/install-git-hooks.mjs) into
 # .git/hooks/pre-commit. The git repo root is this project's own root, so
-# every commit here is a access commit — no path-prefix guard needed.
+# every commit here is an access commit — no path-prefix guard needed.
 
 echo "access: running lint + format check + typecheck + tests before commit..."
 npm run lint && npm run format:check && npm run typecheck && npm test || {
